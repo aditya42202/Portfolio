@@ -10,8 +10,9 @@ export default function App() {
 }
 
 function Portfolio() {
-  const [data, setData] = useState({});
-  const [error, setError] = useState("");
+  const [data, setData] = useState({ profile: null, projects: [], skills: [], experience: [] });
+  const [loading, setLoading] = useState({ profile: true, projects: true, skills: true, experience: true });
+  const [errors, setErrors] = useState({});
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") || "dark");
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -21,16 +22,36 @@ function Portfolio() {
     const res = await fetch(url, body ? {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     } : undefined);
-    const json = await res.json().catch(() => ({ data: { error: "Server error" } }));
-    if (!res.ok) throw new Error(json.data?.error || "Request failed");
+    const json = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(json?.data?.error || `Request failed (${res.status}).`);
+    if (!json || !Object.hasOwn(json, "data") || json.data == null) {
+      throw new Error("The server returned an empty or invalid response.");
+    }
     return json.data;
   }, []);
 
   useEffect(() => {
-    Promise.all(["profile", "projects", "skills", "experience"].map(async key => {
-      const value = await api(`/api/${key}`);
-      setData(d => ({ ...d, [key]: value }));
-    })).catch(() => setError("Could not load portfolio data. Please refresh."));
+    let active = true;
+    const validators = {
+      profile: value => value && typeof value === "object" && !Array.isArray(value) &&
+        typeof value.name === "string" && typeof value.role === "string" &&
+        typeof value.tagline === "string",
+      projects: Array.isArray,
+      skills: Array.isArray,
+      experience: Array.isArray
+    };
+    Object.entries(validators).forEach(async ([key, isValid]) => {
+      try {
+        const value = await api(`/api/${key}`);
+        if (!isValid(value)) throw new Error(`The ${key} response has an invalid format.`);
+        if (active) setData(current => ({ ...current, [key]: value }));
+      } catch (requestError) {
+        if (active) setErrors(current => ({ ...current, [key]: requestError.message }));
+      } finally {
+        if (active) setLoading(current => ({ ...current, [key]: false }));
+      }
+    });
+    return () => { active = false; };
   }, [api]);
 
   useEffect(() => {
@@ -60,17 +81,13 @@ function Portfolio() {
     return () => observer.disconnect();
   }, [data]);
 
-  if (error) return <main className="boot"><p>{error}</p></main>;
-  if (!data.profile || !data.projects || !data.skills || !data.experience)
-    return <main className="boot"><div className="loader" /><p>Preparing portfolio</p></main>;
-
   const profile = data.profile;
   return (
     <div className="app">
       <div className="ambient ambient-one" /><div className="ambient ambient-two" />
       <nav className="navbar" aria-label="Primary navigation">
         <a className="brand" href="#top" aria-label="Back to top">
-          <span className="brand-mark">A</span><span>{profile.name}</span>
+          <span className="brand-mark">A</span><span>{profile?.name || "Portfolio"}</span>
         </a>
         <button className="menu-button" onClick={() => setMenu(v => !v)} aria-expanded={menu} aria-label="Toggle navigation">
           <span /><span />
@@ -88,45 +105,51 @@ function Portfolio() {
           <div className="hero-copy">
             <div className="availability"><span /> Open to software developer roles</div>
             <p className="eyebrow">HELLO, I'M</p>
-            <h1>{profile.name}<span>{profile.role}</span></h1>
-            <p className="hero-lead">{profile.tagline}</p>
+            {profile
+              ? <h1>{profile.name}<span>{profile.role}</span></h1>
+              : <h1>Portfolio</h1>}
+            <p className="hero-lead">{profile?.tagline || errors.profile || "Loading profile…"}</p>
             <div className="hero-actions">
               <a className="button primary" href="#projects">View projects <span>↗</span></a>
-              {profile.resume && <a className="button secondary" href={profile.resume} target="_blank" rel="noreferrer">Download resume</a>}
+              {profile?.resume && <a className="button secondary" href={profile.resume} target="_blank" rel="noreferrer">Download resume</a>}
               <a className="button secondary" href="#contact">Contact me</a>
             </div>
             <div className="social-row">
-              {profile.github && <a href={profile.github} target="_blank" rel="noreferrer" aria-label="GitHub">GH</a>}
-              {profile.linkedin && <a href={profile.linkedin} target="_blank" rel="noreferrer" aria-label="LinkedIn">in</a>}
+              {profile?.github && <a href={profile.github} target="_blank" rel="noreferrer" aria-label="GitHub">GH</a>}
+              {profile?.linkedin && <a href={profile.linkedin} target="_blank" rel="noreferrer" aria-label="LinkedIn">in</a>}
             </div>
           </div>
           <div className="profile-visual" aria-label="Developer profile">
             <div className="orbit orbit-a" /><div className="orbit orbit-b" />
-            <div className="profile-card">
+            {profile && <div className="profile-card">
               {profile.photo
                 ? <img src={profile.photo} alt={profile.name} />
                 : <div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>}
               <div className="profile-status"><span /> Available</div>
-            </div>
+            </div>}
           </div>
         </header>
 
         <section id="about" className="section" data-reveal>
           <SectionHeading eyebrow="01 / PROFILE" title="Building useful, modern digital products." />
-          <div className="about-grid">
-            <p className="about-large">{profile.tagline} I enjoy turning complex ideas into clear, reliable experiences.</p>
-            <div className="facts-grid">
-              <Fact label="Education" value={profile.batch} />
-              <Fact label="Preferred locations" value={profile.locations} />
-              <Fact label="Current focus" value="Full-stack & AI integration" />
-              <Fact label="Core stack" value="MERN" />
+          {profile ? (
+            <div className="about-grid">
+              <p className="about-large">{profile.tagline} I enjoy turning complex ideas into clear, reliable experiences.</p>
+              <div className="facts-grid">
+                <Fact label="Education" value={profile.batch} />
+                <Fact label="Preferred locations" value={profile.locations} />
+                <Fact label="Current focus" value="Full-stack & AI integration" />
+                <Fact label="Core stack" value="MERN" />
+              </div>
             </div>
-          </div>
+          ) : <p className={errors.profile ? "error" : ""} role="status">
+            {errors.profile || "Loading profile…"}
+          </p>}
         </section>
 
-        <Skills skills={data.skills} />
-        <Projects projects={data.projects} />
-        <Experience experience={data.experience} />
+        <Skills skills={data.skills} loading={loading.skills} error={errors.skills} />
+        <Projects projects={data.projects} loading={loading.projects} error={errors.projects} />
+        <Experience experience={data.experience} loading={loading.experience} error={errors.experience} />
         <JobMatch api={api} />
         <Contact api={api} profile={profile} />
       </main>
@@ -353,17 +376,23 @@ function Fact({ label, value }) {
   return <div className="fact"><span>{label}</span><strong>{value}</strong></div>;
 }
 
-function Skills({ skills }) {
+function Skills({ skills, loading, error }) {
   const [filter, setFilter] = useState("All");
-  const groups = ["All", ...skills.map(s => s.group)];
-  const visible = filter === "All" ? skills : skills.filter(s => s.group === filter);
+  const validSkills = skills.filter(group =>
+    group && typeof group.group === "string" && Array.isArray(group.items)
+  );
+  const groups = ["All", ...validSkills.map(s => s.group)];
+  const visible = filter === "All" ? validSkills : validSkills.filter(s => s.group === filter);
   return (
     <section id="skills" className="section" data-reveal>
       <SectionHeading eyebrow="02 / EXPERTISE" title="A modern, practical technology stack." />
       <div className="filter-row" aria-label="Filter skills">
         {groups.map(group => <button key={group} className={filter === group ? "active" : ""} onClick={() => setFilter(group)}>{group}</button>)}
       </div>
-      <div className="skills-grid">
+      {loading ? <p role="status">Loading skills…</p>
+        : error ? <p className="error" role="alert">{error}</p>
+          : !validSkills.length ? <p className="empty">No skills are available right now.</p>
+            : <div className="skills-grid">
         {visible.map((group, index) => (
           <article className="skill-card" key={group.group}>
             <span className="card-number">{String(index + 1).padStart(2, "0")}</span>
@@ -371,15 +400,19 @@ function Skills({ skills }) {
             <div className="skill-list">{group.items.map(item => <span key={item}>{item}</span>)}</div>
           </article>
         ))}
-      </div>
+      </div>}
     </section>
   );
 }
 
-function Projects({ projects }) {
+function Projects({ projects, loading, error }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const [selected, setSelected] = useState(null);
+  const validProjects = projects.filter(project =>
+    project && typeof project.title === "string" && typeof project.summary === "string"
+  );
+  const stackOf = project => Array.isArray(project.stack) ? project.stack : [];
   useEffect(() => {
     const closeOnEscape = event => {
       if (event.key === "Escape") setSelected(null);
@@ -387,10 +420,11 @@ function Projects({ projects }) {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, []);
-  const categories = ["All", ...new Set(projects.flatMap(p => p.stack).filter(Boolean))];
-  const visible = projects.filter(p => {
-    const matchesQuery = `${p.title} ${p.summary} ${p.stack.join(" ")}`.toLowerCase().includes(query.toLowerCase());
-    const matchesCategory = category === "All" || p.stack.includes(category);
+  const categories = ["All", ...new Set(validProjects.flatMap(stackOf).filter(Boolean))];
+  const visible = validProjects.filter(p => {
+    const stack = stackOf(p);
+    const matchesQuery = `${p.title} ${p.summary} ${stack.join(" ")}`.toLowerCase().includes(query.toLowerCase());
+    const matchesCategory = category === "All" || stack.includes(category);
     return matchesQuery && matchesCategory;
   });
   return (
@@ -402,7 +436,10 @@ function Projects({ projects }) {
           {categories.map(name => <option key={name}>{name}</option>)}
         </select>
       </div>
-      <div className="project-grid">
+      {loading ? <p role="status">Loading projects…</p>
+        : error ? <p className="error" role="alert">{error}</p>
+          : !validProjects.length ? <p className="empty">No projects are available right now.</p>
+            : <div className="project-grid">
         {visible.map((project, index) => (
           <article className="project-card" key={project.slug} onClick={() => setSelected(project)}>
             <div className="project-preview">
@@ -411,10 +448,10 @@ function Projects({ projects }) {
               <span className="project-index">{String(index + 1).padStart(2, "0")}</span>
             </div>
             <div className="project-body">
-              <p className="project-type">{project.stack[0] || "Web application"}</p>
+              <p className="project-type">{stackOf(project)[0] || "Web application"}</p>
               <h3>{project.title}</h3>
               <p>{project.summary}</p>
-              <div className="chips">{project.stack.map(item => <span key={item}>{item}</span>)}</div>
+              <div className="chips">{stackOf(project).map(item => <span key={item}>{item}</span>)}</div>
               <div className="project-links" onClick={event => event.stopPropagation()}>
                 {project.code && <a href={project.code} target="_blank" rel="noreferrer">Source code ↗</a>}
                 {project.live && <a className="details-link" href={project.live} target="_blank" rel="noreferrer">View details <span>↗</span></a>}
@@ -422,19 +459,20 @@ function Projects({ projects }) {
             </div>
           </article>
         ))}
-      </div>
-      {!visible.length && <p className="empty">No projects match these filters.</p>}
+      </div>}
+      {!loading && !error && validProjects.length > 0 && !visible.length &&
+        <p className="empty">No projects match these filters.</p>}
       {selected && (
         <div className="project-modal-backdrop" role="presentation" onMouseDown={e => {
           if (e.target === e.currentTarget) setSelected(null);
         }}>
           <article className="project-modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
             <button className="project-modal-close" type="button" onClick={() => setSelected(null)} aria-label="Close project details">×</button>
-            <p className="project-type">{selected.stack[0] || "Web application"}</p>
+            <p className="project-type">{stackOf(selected)[0] || "Web application"}</p>
             <h2 id="project-modal-title">{selected.title}</h2>
             <p className="project-modal-summary">{selected.summary}</p>
             {selected.description && <p className="project-modal-description">{selected.description}</p>}
-            <div className="chips">{selected.stack.map(item => <span key={item}>{item}</span>)}</div>
+            <div className="chips">{stackOf(selected).map(item => <span key={item}>{item}</span>)}</div>
             <div className="project-modal-actions">
               {selected.live && <a className="button primary" href={selected.live} target="_blank" rel="noreferrer">Open live demo ↗</a>}
               {selected.code && <a className="button secondary" href={selected.code} target="_blank" rel="noreferrer">View source code ↗</a>}
@@ -446,12 +484,18 @@ function Projects({ projects }) {
   );
 }
 
-function Experience({ experience }) {
+function Experience({ experience, loading, error }) {
+  const validExperience = experience.filter(item =>
+    item && typeof item.slug === "string" && typeof item.title === "string"
+  );
   return (
     <section id="experience" className="section" data-reveal>
       <SectionHeading eyebrow="04 / JOURNEY" title="Experience and education." />
       <div className="timeline">
-        {experience.map((item, index) => (
+        {loading ? <p role="status">Loading experience…</p>
+          : error ? <p className="error" role="alert">{error}</p>
+            : !validExperience.length && <p className="empty">No experience entries are available right now.</p>}
+        {!loading && validExperience.map((item, index) => (
           <article className="timeline-item" key={item.slug}>
             <div className="timeline-marker"><span>{String(index + 1).padStart(2, "0")}</span></div>
             <div><p>{item.period}</p><h3>{item.title}</h3><h4>{item.org}</h4></div>
@@ -473,7 +517,13 @@ function JobMatch({ api }) {
   const submit = async event => {
     event.preventDefault();
     setLoading(true);
-    try { setResult(await api("/api/match", { jd })); }
+    try {
+      const response = await api("/api/match", { jd });
+      if (!Array.isArray(response?.matched) || !Array.isArray(response?.notListed)) {
+        throw new Error("The match service returned an invalid response.");
+      }
+      setResult(response);
+    }
     catch (error) { setResult({ error: error.message }); }
     finally { setLoading(false); }
   };
@@ -524,7 +574,7 @@ function Contact({ api, profile }) {
       <div className="contact-grid">
         <div>
           <p>Have a role, project or idea in mind? Send a message and let's start a conversation.</p>
-          {profile.email && <a className="email-link" href={`mailto:${profile.email}`}>{profile.email}</a>}
+          {profile?.email && <a className="email-link" href={`mailto:${profile.email}`}>{profile.email}</a>}
         </div>
         <form onSubmit={submit}>
           <div className="form-row">
@@ -552,6 +602,9 @@ function Chat({ api, onClose }) {
     setTyping(true);
     try {
       const response = await api("/api/chat", { message });
+      if (typeof response?.answer !== "string" || !response.answer) {
+        throw new Error("The assistant returned an empty response.");
+      }
       setMessages(m => [...m, { role: "bot", text: response.answer }]);
     } catch (error) {
       setMessages(m => [...m, { role: "bot", text: error.message }]);

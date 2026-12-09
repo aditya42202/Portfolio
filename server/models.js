@@ -19,3 +19,8 @@ export const Message = model("Message", new Schema({
 }, { ...opts, timestamps: true }));
 
 export const SeedState = model("SeedState", new Schema({ _id: String }, opts));
+
+export const AdminSession = model("AdminSession", new Schema({
+  _id: String,
+  expiresAt: { type: Date, required: true, expires: 0 }
+}, opts));

@@ -54,13 +54,40 @@ Set `MONGODB_URI` to a MongoDB Atlas connection string and configure a strong
 Build command: `npm install && npm run build`
 Start command: `npm start`
 
-For Vercel, import the repository with the included `vercel.json`; it builds
-`client/dist`, serves the Express API through `/api/*`, and rewrites frontend
-routes to the SPA entry point. Set `MONGODB_URI` and `ADMIN_PASSWORD` in the
-Vercel project environment variables to enable project editing and contact
-storage. Since the portfolio is public, disable Deployment Protection for its
-production domain in the Vercel project settings.
+For Vercel:
+
+1. Import this repository and keep the project root directory as `.`.
+2. Select the Other framework preset, set the build command to `npm run build`,
+   and set the output directory to `client/dist`. The included `vercel.json`
+   also declares these values, routes `/api/*` to the Express handler, and
+   sends other paths to the React SPA.
+3. Use Node.js 22.x (Node.js 20.19 or newer is required).
+4. Add `MONGODB_URI` and `ADMIN_PASSWORD` to the Vercel project's Environment
+   Variables for Production (and Preview/Development if those deployments need
+   database-backed features). Redeploy after changing variables.
+5. In Vercel Project Settings > Deployment Protection, make the production
+   deployment public/disable protection if the portfolio is intended to be
+   publicly accessible. Deployment Protection is a dashboard setting: code
+   cannot bypass its SSO redirects. Protected preview deployments remain
+   protected unless separately changed.
+
+Required Vercel environment variables:
+
+- `MONGODB_URI`: MongoDB connection string. Required for contact-message storage
+  and the admin project editor; public data falls back to `server/data.js` when
+  it is absent.
+- `ADMIN_PASSWORD`: administrator password of at least 16 characters. Keep it
+  as a server-side Vercel secret and never prefix it with `VITE_`.
+
+Vercel sets `NODE_ENV` and `VERCEL` for deployments; `PORT` is only needed for
+local/server hosting. Configure MongoDB Atlas Network Access to permit database
+connections from the deployment. Set Vercel's project-level Node.js version,
+environment variables, domain assignment, and Deployment Protection in the
+dashboard; they cannot be controlled by this repository's routing file.
 
 ## PWA and SEO
-The production build includes a manifest, offline shell service worker, `robots.txt`,
-and `sitemap.xml`. API responses are never cached.
+The production build includes a manifest, offline shell service worker,
+`robots.txt`, and `sitemap.xml`. The service worker never intercepts or caches
+same-origin API requests. A `/meta.json` request is not used by this application;
+if it continues, inspect Vercel request logs and browser extensions or other
+external integrations for its source.

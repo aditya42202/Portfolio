@@ -1,0 +1,98 @@
+// Runtime validation coverage for Vercel API routing and database-free behavior.
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createServer } from "node:http";
+
+let server;
+let baseUrl;
+
+beforeAll(async () => {
+  vi.stubEnv("VERCEL", "1");
+  vi.stubEnv("MONGODB_URI", "");
+  vi.stubEnv("ADMIN_PASSWORD", "");
+  const { default: handler } = await import("../api/index.js");
+  server = createServer((req, res) => handler(req, res));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+afterAll(async () => {
+  if (server) await new Promise((resolve, reject) =>
+    server.close(error => error ? reject(error) : resolve())
+  );
+  vi.unstubAllEnvs();
+});
+
+async function request(apiPath, options = {}) {
+  const url = new URL("/api/index", baseUrl);
+  url.searchParams.set("__api_path", apiPath);
+  return fetch(url, options);
+}
+
+describe("Vercel Express API handler", () => {
+  it.each(["profile", "projects", "skills", "experience"])(
+    "routes GET /api/%s and responds with JSON",
+    async apiPath => {
+      const response = await request(apiPath);
+      const payload = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toContain("application/json");
+      expect(payload).toHaveProperty("data");
+      expect(apiPath === "profile" ? payload.data : Array.isArray(payload.data)).toBeTruthy();
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  );
+
+  it("routes POST /api/match and POST /api/chat", async () => {
+    const matchResponse = await request("match", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jd: "Build React applications with MongoDB and Node.js." })
+    });
+    const matchPayload = await matchResponse.json();
+    expect(matchResponse.status).toBe(200);
+    expect(Array.isArray(matchPayload.data.matched)).toBe(true);
+    expect(Array.isArray(matchPayload.data.notListed)).toBe(true);
+
+    const chatResponse = await request("chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "What projects has he built?" })
+    });
+    const chatPayload = await chatResponse.json();
+    expect(chatResponse.status).toBe(200);
+    expect(chatPayload.data.answer).toContain("IntervioX");
+  });
+
+  it("does not route unknown API paths to the SPA", async () => {
+    const response = await request("not-a-route");
+    const payload = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(payload.data.error).toBe("Route not found");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("reports database configuration requirements for database-backed operations", async () => {
+    const operations = [
+      ["admin/projects", { method: "GET" }],
+      ["admin/login", { method: "POST", body: { password: "example-password-long-enough" } }],
+      ["admin/projects", { method: "POST", body: { title: "Test", summary: "Test project" } }],
+      ["admin/projects/test", { method: "PUT", body: { title: "Test", summary: "Test project" } }],
+      ["admin/projects/test", { method: "DELETE" }],
+      ["admin/logout", { method: "POST" }],
+      ["contact", { method: "POST", body: { name: "Test", email: "test@example.com", body: "Hello" } }]
+    ];
+
+    for (const [apiPath, operation] of operations) {
+      const { body, ...options } = operation;
+      if (body) {
+        options.headers = { "Content-Type": "application/json" };
+        options.body = JSON.stringify(body);
+      }
+      const response = await request(apiPath, options);
+      expect(response.status, `${options.method} /api/${apiPath}`).toBe(503);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+});

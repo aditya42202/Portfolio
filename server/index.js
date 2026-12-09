@@ -7,14 +7,15 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as seedData from "./data.js";
-import { Project, Skill, Experience, Message } from "./models.js";
+import { AdminSession, Project, Skill, Experience, Message } from "./models.js";
 import { seedIfEmpty } from "./seed.js";
 import { matchJD } from "./match.js";
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
-const useDb = Boolean(process.env.MONGODB_URI);
+const mongoUri = process.env.MONGODB_URI?.trim();
+const useDb = Boolean(mongoUri);
 if (useDb) {
-  await mongoose.connect(process.env.MONGODB_URI);
+  await mongoose.connect(mongoUri);
   await seedIfEmpty();
 } else {
   console.warn("MONGODB_URI nahi mila: memory mode (contact form band)");
@@ -26,9 +27,12 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" },
   contentSecurityPolicy: false
 }));
+app.use("/api", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 app.use(express.json({ limit: "20kb" }));
 
-const adminSessions = new Map();
 const adminSessionDurationMs = 8 * 60 * 60 * 1000;
 const adminSessionCookie = "admin_session";
 
@@ -37,13 +41,20 @@ const requireDatabase = (req, res, next) => {
   next();
 };
 
-const requireAdmin = (req, res, next) => {
+const requireAdmin = async (req, res, next) => {
   const cookie = req.headers.cookie?.split(";").map(part => part.trim())
     .find(part => part.startsWith(`${adminSessionCookie}=`));
   const token = cookie?.slice(adminSessionCookie.length + 1);
-  const session = token && adminSessions.get(token);
-  if (!session || session <= Date.now()) {
-    if (token) adminSessions.delete(token);
+  if (!token) {
+    return res.status(401).json({ data: { error: "Please sign in to manage projects." } });
+  }
+  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const session = await AdminSession.findOne({
+    _id: tokenHash,
+    expiresAt: { $gt: new Date() }
+  }).lean();
+  if (!session) {
+    setAdminCookie(res, "", 0);
     return res.status(401).json({ data: { error: "Please sign in to manage projects." } });
   }
   req.adminSessionToken = token;
@@ -116,7 +127,7 @@ app.get("/api/projects", async (req, res) => res.json({ data: await read(req, Pr
 app.get("/api/skills", async (req, res) => res.json({ data: await read(req, Skill, "skills", { _id: 1 }) }));
 app.get("/api/experience", async (req, res) => res.json({ data: await read(req, Experience, "experience") }));
 
-app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), (req, res) => {
+app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), async (req, res) => {
   const expectedPassword = process.env.ADMIN_PASSWORD;
   if (!useDb || !expectedPassword || expectedPassword.trim().length < 16) {
     return res.status(503).json({ data: { error: "Configure MONGODB_URI and an ADMIN_PASSWORD of at least 16 characters to enable the project editor." } });
@@ -125,11 +136,11 @@ app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), (re
   if (!passwordMatches(candidate, expectedPassword)) {
     return res.status(401).json({ data: { error: "Incorrect password." } });
   }
-  for (const [token, expiresAt] of adminSessions) {
-    if (expiresAt <= Date.now()) adminSessions.delete(token);
-  }
   const token = randomBytes(32).toString("base64url");
-  adminSessions.set(token, Date.now() + adminSessionDurationMs);
+  await AdminSession.create({
+    _id: createHash("sha256").update(token).digest("hex"),
+    expiresAt: new Date(Date.now() + adminSessionDurationMs)
+  });
   setAdminCookie(res, token, adminSessionDurationMs / 1000);
   res.json({ data: { ok: true } });
 });
@@ -173,8 +184,10 @@ app.delete("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (re
   res.json({ data: { ok: true } });
 });
 
-app.post("/api/admin/logout", requireDatabase, requireAdmin, (req, res) => {
-  adminSessions.delete(req.adminSessionToken);
+app.post("/api/admin/logout", requireDatabase, requireAdmin, async (req, res) => {
+  await AdminSession.deleteOne({
+    _id: createHash("sha256").update(req.adminSessionToken).digest("hex")
+  });
   setAdminCookie(res, "", 0);
   res.json({ data: { ok: true } });
 });

@@ -4,8 +4,9 @@
   "type": "module",
   "engines": { "node": ">=20.19.0" },
   "scripts": {
-    "build": "npm install --prefix client --include=dev && npm run build --prefix client",
+    "build": "npm ci --prefix client --include=dev && npm run build --prefix client",
     "start": "node server/index.js",
+    "test": "npm test --prefix client",
     "dev:server": "node --watch server/index.js",
     "dev:client": "npm run dev --prefix client",
     "seed": "node server/seed.js"

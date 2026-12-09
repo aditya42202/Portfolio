@@ -2,7 +2,15 @@
   "name": "client",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite", "build": "vite build" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run --root .. server/index.test.js"
+  },
   "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
-  "devDependencies": { "vite": "^6.3.0", "@vitejs/plugin-react": "^4.5.0" }
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.5.0",
+    "vite": "^6.3.0",
+    "vitest": "^5.1.2"
+  }
 }
