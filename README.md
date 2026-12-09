@@ -54,6 +54,12 @@ Set `MONGODB_URI` to a MongoDB Atlas connection string and configure a strong
 Build command: `npm install && npm run build`
 Start command: `npm start`
 
+For Vercel, import the repository with the included `vercel.json`; it builds
+`client/dist`, serves the Express API through `/api/*`, and rewrites frontend
+routes to the SPA entry point. Set `MONGODB_URI` and `ADMIN_PASSWORD` in the
+Vercel project environment variables to enable project editing and contact
+storage.
+
 ## PWA and SEO
 The production build includes a manifest, offline shell service worker, `robots.txt`,
 and `sitemap.xml`. API responses are never cached.
