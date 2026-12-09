@@ -2,7 +2,7 @@
   "name": "xray-portfolio",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20.19.0" },
   "scripts": {
     "build": "npm install --prefix client --include=dev && npm run build --prefix client",
     "start": "node server/index.js",
@@ -14,7 +14,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
-    "mongoose": "^8.15.0",
+    "mongoose": "^9.13.3",
     "dotenv": "^16.5.0"
   }
 }

@@ -158,7 +158,7 @@ app.put("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (req, 
     const saved = await Project.findOneAndUpdate(
       { slug: req.params.slug },
       { ...project, slug: projectSlug(project.title) },
-      { new: true, runValidators: true, projection: { _id: 0 } }
+      { returnDocument: "after", runValidators: true, projection: { _id: 0 } }
     ).lean();
     if (!saved) return res.status(404).json({ data: { error: "Project not found." } });
     res.json({ data: saved });
