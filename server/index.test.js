@@ -1,6 +1,7 @@
 // Runtime validation coverage for Vercel API routing and database-free behavior.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
 
 let server;
 let baseUrl;
@@ -9,8 +10,8 @@ beforeAll(async () => {
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("MONGODB_URI", "");
   vi.stubEnv("ADMIN_PASSWORD", "");
-  const { default: handler } = await import("../api/index.js");
-  server = createServer((req, res) => handler(req, res));
+  const { app } = await import("./index.js");
+  server = createServer(app);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
@@ -23,12 +24,22 @@ afterAll(async () => {
 });
 
 async function request(apiPath, options = {}) {
-  const url = new URL("/api/index", baseUrl);
-  url.searchParams.set("__api_path", apiPath);
-  return fetch(url, options);
+  return fetch(new URL(`/api/${apiPath}`, baseUrl), options);
 }
 
-describe("Vercel Express API handler", () => {
+describe("Express API", () => {
+  it("proxies API routes to Render before applying the SPA fallback", async () => {
+    const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+    expect(config.rewrites.slice(0, 2)).toEqual([
+      { source: "/api", destination: "https://portfolio-n9cg.onrender.com/api" },
+      {
+        source: "/api/:path*",
+        destination: "https://portfolio-n9cg.onrender.com/api/:path*"
+      }
+    ]);
+    expect(config.rewrites.at(-1)).toEqual({ source: "/:path*", destination: "/index.html" });
+  });
+
   it.each(["profile", "projects", "skills", "experience"])(
     "routes GET /api/%s and responds with JSON",
     async apiPath => {

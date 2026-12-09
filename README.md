@@ -57,33 +57,33 @@ Start command: `npm start`
 For Vercel:
 
 1. Import this repository and keep the project root directory as `.`.
-2. Select the Other framework preset, set the build command to `npm run build`,
+2. Select the Vite framework preset, set the build command to `npm run build`,
    and set the output directory to `client/dist`. The included `vercel.json`
-   also declares these values, routes `/api/*` to the Express handler, and
-   sends other paths to the React SPA.
+   proxies `/api/*` requests to the Render backend and sends other paths to the
+   React SPA.
 3. Use Node.js 22.x (Node.js 20.19 or newer is required).
-4. Add `MONGODB_URI` and `ADMIN_PASSWORD` to the Vercel project's Environment
-   Variables for Production (and Preview/Development if those deployments need
-   database-backed features). Redeploy after changing variables.
+4. Configure `MONGODB_URI` and `ADMIN_PASSWORD` as Render environment secrets;
+   they are only needed by the backend. Do not put backend secrets in frontend
+   code or Vercel's client build environment.
 5. In Vercel Project Settings > Deployment Protection, make the production
    deployment public/disable protection if the portfolio is intended to be
    publicly accessible. Deployment Protection is a dashboard setting: code
    cannot bypass its SSO redirects. Protected preview deployments remain
    protected unless separately changed.
 
-Required Vercel environment variables:
+Required Render environment variables:
 
 - `MONGODB_URI`: MongoDB connection string. Required for contact-message storage
   and the admin project editor; public data falls back to `server/data.js` when
   it is absent.
 - `ADMIN_PASSWORD`: administrator password of at least 16 characters. Keep it
-  as a server-side Vercel secret and never prefix it with `VITE_`.
+  as a server-side Render secret and never prefix it with `VITE_`.
 
-Vercel sets `NODE_ENV` and `VERCEL` for deployments; `PORT` is only needed for
-local/server hosting. Configure MongoDB Atlas Network Access to permit database
-connections from the deployment. Set Vercel's project-level Node.js version,
-environment variables, domain assignment, and Deployment Protection in the
-dashboard; they cannot be controlled by this repository's routing file.
+Vercel handles the browser-facing API proxy, so browser requests remain
+same-origin and the backend does not need permissive CORS settings. Configure
+MongoDB Atlas Network Access to permit connections from Render. Set Vercel's
+project-level Node.js version, domain assignment, and Deployment Protection in
+the dashboard; they cannot be controlled by this repository's routing file.
 
 ## PWA and SEO
 The production build includes a manifest, offline shell service worker,

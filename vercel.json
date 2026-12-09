@@ -3,8 +3,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "rewrites": [
-    { "source": "/api", "destination": "/api/index?__api_path=" },
-    { "source": "/api/:path*", "destination": "/api/index?__api_path=:path*" },
+    { "source": "/api", "destination": "https://portfolio-n9cg.onrender.com/api" },
+    {
+      "source": "/api/:path*",
+      "destination": "https://portfolio-n9cg.onrender.com/api/:path*"
+    },
     { "source": "/:path*", "destination": "/index.html" }
   ],
   "headers": [
