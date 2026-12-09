@@ -2,6 +2,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "rewrites": [
+    { "source": "/api/:path((?!index$).*)", "destination": "/api/index?__api_path=:path" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

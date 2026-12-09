@@ -58,7 +58,8 @@ For Vercel, import the repository with the included `vercel.json`; it builds
 `client/dist`, serves the Express API through `/api/*`, and rewrites frontend
 routes to the SPA entry point. Set `MONGODB_URI` and `ADMIN_PASSWORD` in the
 Vercel project environment variables to enable project editing and contact
-storage.
+storage. Since the portfolio is public, disable Deployment Protection for its
+production domain in the Vercel project settings.
 
 ## PWA and SEO
 The production build includes a manifest, offline shell service worker, `robots.txt`,
