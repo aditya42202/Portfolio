@@ -61,6 +61,11 @@ export default function AdminDashboard() {
   }, []);
 
   const loadDashboard = useCallback(async () => {
+    const session = await request("/api/admin/session");
+    if (!session.authenticated) {
+      setAuthenticated(false);
+      return;
+    }
     const [savedProfile, savedProjects, savedSkills, savedExperience, savedSocial, savedResume] =
       await Promise.all([
         request("/api/admin/profile"),

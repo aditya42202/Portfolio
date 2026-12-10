@@ -94,6 +94,7 @@ describe("Express API", () => {
 
   it("reports database configuration requirements for database-backed operations", async () => {
     const operations = [
+      ["admin/session", { method: "GET" }],
       ["admin/projects", { method: "GET" }],
       ["admin/login", { method: "POST", body: { password: "example-password-long-enough" } }],
       ["admin/projects", { method: "POST", body: { title: "Test", summary: "Test project" } }],

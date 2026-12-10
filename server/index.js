@@ -52,23 +52,26 @@ const requireDatabase = (req, res, next) => {
 };
 
 const requireAdmin = async (req, res, next) => {
+  const token = await getAdminSessionToken(req);
+  if (!token) {
+    setAdminCookie(res, "", 0);
+    return res.status(401).json({ data: { error: "Please sign in to manage your portfolio." } });
+  }
+  req.adminSessionToken = token;
+  next();
+};
+
+const getAdminSessionToken = async req => {
   const cookie = req.headers.cookie?.split(";").map(part => part.trim())
     .find(part => part.startsWith(`${adminSessionCookie}=`));
   const token = cookie?.slice(adminSessionCookie.length + 1);
-  if (!token) {
-    return res.status(401).json({ data: { error: "Please sign in to manage projects." } });
-  }
+  if (!token) return null;
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const session = await AdminSession.findOne({
     _id: tokenHash,
     expiresAt: { $gt: new Date() }
   }).lean();
-  if (!session) {
-    setAdminCookie(res, "", 0);
-    return res.status(401).json({ data: { error: "Please sign in to manage projects." } });
-  }
-  req.adminSessionToken = token;
-  next();
+  return session ? token : null;
 };
 
 const setAdminCookie = (res, token, maxAge) => {
@@ -97,16 +100,28 @@ const uploadToCloudinary = (file, options) => new Promise((resolve, reject) => {
   const stream = cloudinary.uploader.upload_stream({
     folder: process.env.CLOUDINARY_FOLDER || "portfolio",
     ...options
-  }, (error, result) => error ? reject(error) : resolve(result));
+  }, (error, result) => error ? reject(new CloudinaryStorageError(error)) : resolve(result));
   stream.end(file.buffer);
 });
+
+class CloudinaryStorageError extends Error {
+  constructor(cause) {
+    super("Cloudinary could not complete the file operation.", { cause });
+    this.name = "CloudinaryStorageError";
+  }
+}
 
 const deleteCloudinaryAsset = async (publicId, resourceType = "image") => {
   if (!publicId) return;
   if (!isCloudinaryConfigured()) throw new Error("Cloudinary is not configured to manage the stored upload.");
-  const result = await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
-  if (result.result !== "ok" && result.result !== "not found") {
-    throw new Error(`Cloudinary could not delete asset: ${result.result}`);
+  try {
+    const result = await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+    if (result.result !== "ok" && result.result !== "not found") {
+      throw new Error(`Cloudinary could not delete asset: ${result.result}`);
+    }
+  } catch (error) {
+    if (error instanceof CloudinaryStorageError) throw error;
+    throw new CloudinaryStorageError(error);
   }
 };
 
@@ -349,6 +364,15 @@ app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), asy
 app.get("/api/admin/projects", requireDatabase, requireAdmin, async (req, res) => {
   const projects = await Project.find({}, { thumbnailPublicId: 0 }).sort({ order: 1 }).lean();
   res.json({ data: projects });
+});
+
+app.get("/api/admin/session", requireDatabase, async (req, res) => {
+  const token = await getAdminSessionToken(req);
+  if (!token) {
+    setAdminCookie(res, "", 0);
+    return res.json({ data: { authenticated: false } });
+  }
+  res.json({ data: { authenticated: true } });
 });
 
 app.post("/api/admin/projects", requireDatabase, requireAdmin, async (req, res, next) => {
@@ -652,11 +676,20 @@ const dist = path.join(dir, "../dist");
 app.use(express.static(dist));
 app.use((req, res) => res.sendFile(path.join(dist, "index.html")));
 app.use((err, req, res, next) => {
-  console.error(err);
+  console.error("API request failed.", {
+    path: req.path,
+    error: err.cause?.message || err.message,
+    name: err.name
+  });
   if (err instanceof multer.MulterError) {
     const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
     return res.status(status).json({
       data: { error: status === 413 ? "The upload exceeds the 5 MB limit." : "The uploaded file could not be processed." }
+    });
+  }
+  if (err instanceof CloudinaryStorageError) {
+    return res.status(502).json({
+      data: { error: "Cloudinary could not store or replace this file. Check the Cloudinary credentials and Render logs." }
     });
   }
   res.status(err.status || 500).json({ data: { error: "Server error" } });
