@@ -42,7 +42,7 @@ describe("Express API", () => {
     expect(config.rewrites.at(-1)).toEqual({ source: "/:path*", destination: "/index.html" });
   });
 
-  it.each(["profile", "projects", "skills", "experience"])(
+  it.each(["profile", "projects", "skills", "experience", "social-links", "resume"])(
     "routes GET /api/%s and responds with JSON",
     async apiPath => {
       const response = await request(apiPath);
@@ -51,7 +51,13 @@ describe("Express API", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("application/json");
       expect(payload).toHaveProperty("data");
-      expect(apiPath === "profile" ? payload.data : Array.isArray(payload.data)).toBeTruthy();
+      if (["profile", "social-links"].includes(apiPath)) {
+        expect(payload.data).toBeTypeOf("object");
+      } else if (apiPath === "resume") {
+        expect(payload.data === null || payload.data.url).toBeTruthy();
+      } else {
+        expect(Array.isArray(payload.data)).toBe(true);
+      }
       expect(response.headers.get("cache-control")).toBe("no-store");
     }
   );
@@ -93,6 +99,20 @@ describe("Express API", () => {
       ["admin/projects", { method: "POST", body: { title: "Test", summary: "Test project" } }],
       ["admin/projects/test", { method: "PUT", body: { title: "Test", summary: "Test project" } }],
       ["admin/projects/test", { method: "DELETE" }],
+      ["admin/profile", { method: "GET" }],
+      ["admin/profile", { method: "PUT", body: { name: "Test", role: "Developer" } }],
+      ["admin/social-links", { method: "PUT", body: {} }],
+      ["admin/uploads/image", { method: "POST" }],
+      ["admin/resume", { method: "POST" }],
+      ["admin/resume", { method: "DELETE" }],
+      ["admin/skills", { method: "GET" }],
+      ["admin/skills", { method: "POST", body: {} }],
+      ["admin/skills/example", { method: "PUT", body: {} }],
+      ["admin/skills/example", { method: "DELETE" }],
+      ["admin/experience", { method: "GET" }],
+      ["admin/experience", { method: "POST", body: {} }],
+      ["admin/experience/example", { method: "PUT", body: {} }],
+      ["admin/experience/example", { method: "DELETE" }],
       ["admin/logout", { method: "POST" }],
       ["contact", { method: "POST", body: { name: "Test", email: "test@example.com", body: "Hello" } }]
     ];

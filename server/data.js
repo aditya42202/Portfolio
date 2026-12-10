@@ -3,9 +3,12 @@ export const profile = {
   name: "Aditya",
   role: "Full Stack Developer",
   tagline: "I build real-time and AI-integrated web applications.",
+  about: "I enjoy turning complex ideas into clear, reliable experiences.",
+  education: "Engineering",
   batch: "Engineering, 2026 batch",
   locations: "Noida, Lucknow, Bangalore",
   photo: "",
+  availability: true,
   // Khaali links page par nahi dikhte
   email: "",
   github: "",

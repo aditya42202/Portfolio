@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import AdminDashboard from "./Admin.jsx";
 
 const nav = [
   ["About", "about"], ["Skills", "skills"], ["Projects", "projects"],
@@ -6,7 +7,7 @@ const nav = [
 ];
 
 export default function App() {
-  return window.location.pathname.replace(/\/+$/, "") === "/admin" ? <ProjectAdmin /> : <Portfolio />;
+  return window.location.pathname.replace(/\/+$/, "") === "/admin" ? <AdminDashboard /> : <Portfolio />;
 }
 
 function Portfolio() {
@@ -87,7 +88,7 @@ function Portfolio() {
       <div className="ambient ambient-one" /><div className="ambient ambient-two" />
       <nav className="navbar" aria-label="Primary navigation">
         <a className="brand" href="#top" aria-label="Back to top">
-          <span className="brand-mark">A</span><span>{profile?.name || "Portfolio"}</span>
+          <span className="brand-mark">{profile?.name?.slice(0, 1).toUpperCase() || "P"}</span><span>{profile?.name || "Portfolio"}</span>
         </a>
         <button className="menu-button" onClick={() => setMenu(v => !v)} aria-expanded={menu} aria-label="Toggle navigation">
           <span /><span />
@@ -103,7 +104,7 @@ function Portfolio() {
       <main id="top">
         <header className="hero" data-reveal>
           <div className="hero-copy">
-            <div className="availability"><span /> Open to software developer roles</div>
+            <div className="availability"><span /> {profile?.availability === false ? "Not currently available" : "Open to opportunities"}</div>
             <p className="eyebrow">HELLO, I'M</p>
             {profile
               ? <h1>{profile.name}<span>{profile.role}</span></h1>
@@ -111,12 +112,14 @@ function Portfolio() {
             <p className="hero-lead">{profile?.tagline || errors.profile || "Loading profile…"}</p>
             <div className="hero-actions">
               <a className="button primary" href="#projects">View projects <span>↗</span></a>
-              {profile?.resume && <a className="button secondary" href={profile.resume} target="_blank" rel="noreferrer">Download resume</a>}
+              {profile?.resume && <a className="button secondary" href={profile.resume} target="_blank" rel="noopener noreferrer" download>Download resume</a>}
               <a className="button secondary" href="#contact">Contact me</a>
             </div>
             <div className="social-row">
-              {profile?.github && <a href={profile.github} target="_blank" rel="noreferrer" aria-label="GitHub">GH</a>}
-              {profile?.linkedin && <a href={profile.linkedin} target="_blank" rel="noreferrer" aria-label="LinkedIn">in</a>}
+              {profile?.github && <a href={profile.github} target="_blank" rel="noopener noreferrer" aria-label="GitHub">GH</a>}
+              {profile?.linkedin && <a href={profile.linkedin} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">in</a>}
+              {profile?.leetcode && <a href={profile.leetcode} target="_blank" rel="noopener noreferrer" aria-label="LeetCode">LC</a>}
+              {profile?.website && <a href={profile.website} target="_blank" rel="noopener noreferrer" aria-label="Personal website">↗</a>}
             </div>
           </div>
           <div className="profile-visual" aria-label="Developer profile">
@@ -125,7 +128,8 @@ function Portfolio() {
               {profile.photo
                 ? <img src={profile.photo} alt={profile.name} />
                 : <div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>}
-              <div className="profile-status"><span /> Available</div>
+              <div className={profile.availability === false ? "profile-status unavailable" : "profile-status"}><span />
+                {profile.availability === false ? "Not available" : "Available"}</div>
             </div>}
           </div>
         </header>
@@ -134,12 +138,13 @@ function Portfolio() {
           <SectionHeading eyebrow="01 / PROFILE" title="Building useful, modern digital products." />
           {profile ? (
             <div className="about-grid">
-              <p className="about-large">{profile.tagline} I enjoy turning complex ideas into clear, reliable experiences.</p>
+              <p className="about-large">{profile.about || profile.tagline}</p>
               <div className="facts-grid">
-                <Fact label="Education" value={profile.batch} />
+                <Fact label="Education" value={profile.education || profile.batch} />
+                <Fact label="Batch" value={profile.batch} />
                 <Fact label="Preferred locations" value={profile.locations} />
-                <Fact label="Current focus" value="Full-stack & AI integration" />
-                <Fact label="Core stack" value="MERN" />
+                <Fact label="Availability" value={profile.availability === false ? "Not available" : "Open to opportunities"} />
+                {profile.email && <Fact label="Contact" value={profile.email} />}
               </div>
             </div>
           ) : <p className={errors.profile ? "error" : ""} role="status">
@@ -149,7 +154,7 @@ function Portfolio() {
 
         <Skills skills={data.skills} loading={loading.skills} error={errors.skills} />
         <Projects projects={data.projects} loading={loading.projects} error={errors.projects} />
-        <Experience experience={data.experience} loading={loading.experience} error={errors.experience} />
+        <Experience experience={data.experience} loading={loading.experience} error={errors.experience} profile={profile} />
         <JobMatch api={api} />
         <Contact api={api} profile={profile} />
       </main>
@@ -157,7 +162,7 @@ function Portfolio() {
       <button className="chat-fab" onClick={() => setChatOpen(v => !v)} aria-label="Open portfolio assistant">
         <span className="chat-pulse" /> AI
       </button>
-      {chatOpen && <Chat api={api} onClose={() => setChatOpen(false)} />}
+      {chatOpen && <Chat api={api} name={profile?.name} onClose={() => setChatOpen(false)} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
       <a className="back-top" href="#top" aria-label="Back to top">↑</a>
     </div>
@@ -443,8 +448,9 @@ function Projects({ projects, loading, error }) {
         {visible.map((project, index) => (
           <article className="project-card" key={project.slug} onClick={() => setSelected(project)}>
             <div className="project-preview">
-              <span className="preview-grid" />
-              <span className="preview-code">&lt;/&gt;</span>
+              {project.thumbnail
+                ? <img className="project-thumbnail" src={project.thumbnail} alt={`${project.title} project thumbnail`} loading="lazy" />
+                : <><span className="preview-grid" /><span className="preview-code">&lt;/&gt;</span></>}
               <span className="project-index">{String(index + 1).padStart(2, "0")}</span>
             </div>
             <div className="project-body">
@@ -453,8 +459,8 @@ function Projects({ projects, loading, error }) {
               <p>{project.summary}</p>
               <div className="chips">{stackOf(project).map(item => <span key={item}>{item}</span>)}</div>
               <div className="project-links" onClick={event => event.stopPropagation()}>
-                {project.code && <a href={project.code} target="_blank" rel="noreferrer">Source code ↗</a>}
-                {project.live && <a className="details-link" href={project.live} target="_blank" rel="noreferrer">View details <span>↗</span></a>}
+                {project.code && <a href={project.code} target="_blank" rel="noopener noreferrer">Source code ↗</a>}
+                {project.live && <a className="details-link" href={project.live} target="_blank" rel="noopener noreferrer">View details <span>↗</span></a>}
               </div>
             </div>
           </article>
@@ -474,8 +480,8 @@ function Projects({ projects, loading, error }) {
             {selected.description && <p className="project-modal-description">{selected.description}</p>}
             <div className="chips">{stackOf(selected).map(item => <span key={item}>{item}</span>)}</div>
             <div className="project-modal-actions">
-              {selected.live && <a className="button primary" href={selected.live} target="_blank" rel="noreferrer">Open live demo ↗</a>}
-              {selected.code && <a className="button secondary" href={selected.code} target="_blank" rel="noreferrer">View source code ↗</a>}
+              {selected.live && <a className="button primary" href={selected.live} target="_blank" rel="noopener noreferrer">Open live demo ↗</a>}
+              {selected.code && <a className="button secondary" href={selected.code} target="_blank" rel="noopener noreferrer">View source code ↗</a>}
             </div>
           </article>
         </div>
@@ -484,7 +490,7 @@ function Projects({ projects, loading, error }) {
   );
 }
 
-function Experience({ experience, loading, error }) {
+function Experience({ experience, loading, error, profile }) {
   const validExperience = experience.filter(item =>
     item && typeof item.slug === "string" && typeof item.title === "string"
   );
@@ -498,13 +504,13 @@ function Experience({ experience, loading, error }) {
         {!loading && validExperience.map((item, index) => (
           <article className="timeline-item" key={item.slug}>
             <div className="timeline-marker"><span>{String(index + 1).padStart(2, "0")}</span></div>
-            <div><p>{item.period}</p><h3>{item.title}</h3><h4>{item.org}</h4></div>
+            <div><p>{item.period}</p><h3>{item.title}</h3><h4>{item.org}</h4>{item.description && <p className="timeline-description">{item.description}</p>}</div>
           </article>
         ))}
-        <article className="timeline-item">
+        {profile?.education && <article className="timeline-item">
           <div className="timeline-marker"><span>ED</span></div>
-          <div><p>Engineering</p><h3>2026 batch</h3><h4>Engineering Education</h4></div>
-        </article>
+          <div><p>{profile.batch || "Education"}</p><h3>{profile.education}</h3></div>
+        </article>}
       </div>
     </section>
   );
@@ -590,8 +596,11 @@ function Contact({ api, profile }) {
   );
 }
 
-function Chat({ api, onClose }) {
-  const [messages, setMessages] = useState([{ role: "bot", text: "Hi! Ask me about Aditya's skills, projects, experience or availability." }]);
+function Chat({ api, name, onClose }) {
+  const [messages, setMessages] = useState([{
+    role: "bot",
+    text: `Hi! Ask me about ${name || "the portfolio owner's"} skills, projects, experience or availability.`
+  }]);
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const send = async text => {
@@ -618,11 +627,16 @@ function Chat({ api, onClose }) {
         {typing && <p className="bot typing"><span /><span /><span /></p>}
       </div>
       <div className="suggestions">
-        {["What projects has he built?", "What technologies does he know?", "Is he available?"].map(s =>
+        {[
+          `What projects has ${name || "the portfolio owner"} built?`,
+          `What technologies does ${name || "the portfolio owner"} know?`,
+          "Is the portfolio owner available?"
+        ].map(s =>
           <button key={s} onClick={() => send(s)}>{s}</button>)}
       </div>
       <form onSubmit={e => { e.preventDefault(); send(); }}>
-        <input value={input} onChange={e => setInput(e.target.value)} placeholder="Ask about Aditya…" aria-label="Chat message" />
+        <input value={input} onChange={e => setInput(e.target.value)}
+          placeholder={`Ask about ${name || "the portfolio"}…`} aria-label="Chat message" />
         <button aria-label="Send">↗</button>
       </form>
     </aside>

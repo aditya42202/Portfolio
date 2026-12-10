@@ -3,11 +3,13 @@ import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
+import { v2 as cloudinary } from "cloudinary";
+import multer from "multer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as seedData from "./data.js";
-import { AdminSession, Project, Skill, Experience, Message } from "./models.js";
+import { AdminSession, Project, Skill, Experience, Profile, SocialLinks, Resume, Message } from "./models.js";
 import { seedIfEmpty } from "./seed.js";
 import { matchJD } from "./match.js";
 
@@ -23,6 +25,14 @@ if (useDb) {
 
 const app = express();
 app.set("trust proxy", 1);
+if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+    secure: true
+  });
+}
 app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" },
   contentSecurityPolicy: false
@@ -75,6 +85,131 @@ const passwordMatches = (candidate, expected) => {
 const projectSlug = title => title.toLowerCase().normalize("NFKD")
   .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
 
+const isCloudinaryConfigured = () =>
+  Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
+
+const fileUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 }
+});
+
+const uploadToCloudinary = (file, options) => new Promise((resolve, reject) => {
+  const stream = cloudinary.uploader.upload_stream({
+    folder: process.env.CLOUDINARY_FOLDER || "portfolio",
+    ...options
+  }, (error, result) => error ? reject(error) : resolve(result));
+  stream.end(file.buffer);
+});
+
+const deleteCloudinaryAsset = async (publicId, resourceType = "image") => {
+  if (!publicId) return;
+  if (!isCloudinaryConfigured()) throw new Error("Cloudinary is not configured to manage the stored upload.");
+  const result = await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+  if (result.result !== "ok" && result.result !== "not found") {
+    throw new Error(`Cloudinary could not delete asset: ${result.result}`);
+  }
+};
+
+const validHttpUrl = value => {
+  if (!value) return true;
+  try {
+    return ["http:", "https:"].includes(new URL(value).protocol);
+  } catch {
+    return false;
+  }
+};
+
+const readProfileInput = input => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Enter valid profile details." };
+  const profile = {};
+  const fields = {
+    name: 100, role: 120, tagline: 500, about: 5000,
+    education: 200, batch: 100, locations: 300, email: 254
+  };
+  for (const [field, maxLength] of Object.entries(fields)) {
+    const value = typeof input[field] === "string" ? input[field].trim() : "";
+    if ((field === "name" || field === "role") && !value) {
+      return { error: `${field === "name" ? "Full name" : "Professional designation"} is required.` };
+    }
+    if (value.length > maxLength) return { error: `${field} must be ${maxLength} characters or fewer.` };
+    profile[field] = value;
+  }
+  if (profile.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.email)) {
+    return { error: "Enter a valid contact email address." };
+  }
+  if (input.photo != null && typeof input.photo !== "string") return { error: "Profile image URL is invalid." };
+  const photo = String(input.photo || "").trim();
+  if (photo.length > 2000 || !validHttpUrl(photo)) return { error: "Profile image must be a valid HTTP or HTTPS URL." };
+  const photoPublicId = String(input.photoPublicId || "").trim();
+  if (photoPublicId.length > 255 || (photoPublicId && !/^[A-Za-z0-9_./-]+$/.test(photoPublicId))) {
+    return { error: "Profile image metadata is invalid." };
+  }
+  if (typeof input.availability !== "boolean") return { error: "Availability must be enabled or disabled." };
+  return { profile: { ...profile, photo, photoPublicId, availability: input.availability } };
+};
+
+const readSocialLinksInput = input => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Enter valid social links." };
+  const links = {};
+  for (const field of ["github", "linkedin", "leetcode", "website"]) {
+    const value = typeof input[field] === "string" ? input[field].trim() : "";
+    if (value.length > 2000 || !validHttpUrl(value)) return { error: `${field} must be a valid HTTP or HTTPS URL.` };
+    links[field] = value;
+  }
+  const email = typeof input.email === "string" ? input.email.trim() : "";
+  if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return { error: "Enter a valid social contact email address." };
+  }
+  links.email = email;
+  return { links };
+};
+
+const readSkillInput = input => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Enter valid skill details." };
+  const group = String(input.group ?? "").trim();
+  if (!group || group.length > 80) return { error: "Skill category is required (maximum 80 characters)." };
+  if (!Array.isArray(input.items)) return { error: "Skills must be provided as a list." };
+  const items = [...new Set(input.items.map(item => String(item).trim()).filter(Boolean))];
+  if (items.length > 40 || items.some(item => item.length > 60)) {
+    return { error: "Add up to 40 skills, each no longer than 60 characters." };
+  }
+  const order = Number(input.order ?? 0);
+  if (!Number.isInteger(order) || order < 0 || order > 9999) return { error: "Display order must be a whole number from 0 to 9999." };
+  return { skill: { group, items, order } };
+};
+
+const readExperienceInput = input => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { error: "Enter valid experience details." };
+  const title = String(input.title ?? "").trim();
+  const org = String(input.org ?? "").trim();
+  const period = String(input.period ?? input.duration ?? "").trim();
+  const description = String(input.description ?? "").trim();
+  if (!title || title.length > 120) return { error: "Designation is required (maximum 120 characters)." };
+  if (!org || org.length > 120) return { error: "Organization is required (maximum 120 characters)." };
+  if (!period || period.length > 120) return { error: "Duration is required (maximum 120 characters)." };
+  if (description.length > 3000) return { error: "Description must be 3,000 characters or fewer." };
+  const order = Number(input.order ?? 0);
+  if (!Number.isInteger(order) || order < 0 || order > 9999) return { error: "Display order must be a whole number from 0 to 9999." };
+  return { experience: { title, org, period, description, order } };
+};
+
+const isValidDocumentId = id => mongoose.isObjectIdOrHexString(id);
+
+const hasPdfSignature = buffer => buffer.subarray(0, 5).toString("ascii") === "%PDF-";
+const isValidImage = file => {
+  const extension = path.extname(file.originalname).toLowerCase();
+  const mimeExtensions = {
+    "image/jpeg": [".jpg", ".jpeg"],
+    "image/png": [".png"],
+    "image/webp": [".webp"]
+  };
+  if (!mimeExtensions[file.mimetype]?.includes(extension)) return false;
+  const bytes = file.buffer;
+  if (file.mimetype === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (file.mimetype === "image/png") return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  return bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+};
+
 function readProjectInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { error: "Enter valid project details." };
@@ -109,7 +244,15 @@ function readProjectInput(input) {
     links[key] = value;
   }
 
-  return { project: { title, summary, description, stack: technologies, ...links } };
+  const thumbnail = String(input.thumbnail ?? "").trim();
+  if (thumbnail.length > 2000 || !validHttpUrl(thumbnail)) return { error: "Project thumbnail must be a valid HTTP or HTTPS URL." };
+  const thumbnailPublicId = String(input.thumbnailPublicId || "").trim();
+  if (thumbnailPublicId.length > 255 || (thumbnailPublicId && !/^[A-Za-z0-9_./-]+$/.test(thumbnailPublicId))) {
+    return { error: "Project thumbnail metadata is invalid." };
+  }
+  const order = Number(input.order ?? 0);
+  if (!Number.isInteger(order) || order < 0 || order > 9999) return { error: "Display order must be a whole number from 0 to 9999." };
+  return { project: { title, summary, description, stack: technologies, thumbnail, thumbnailPublicId, order, ...links } };
 }
 
 const handleProjectWriteError = (error, res, next) => {
@@ -118,14 +261,72 @@ const handleProjectWriteError = (error, res, next) => {
 };
 
 const read = (req, Model, name, sort = { order: 1 }) => useDb
-  ? Model.find({}, { _id: 0 }).sort(sort).lean()
+  ? Model.find({}, { _id: 0, thumbnailPublicId: 0 }).sort(sort).lean()
   : seedData[name];
 
-app.get("/api/profile", async (req, res) =>
-  res.json({ data: seedData.profile }));
+const getPortfolioProfile = async () => {
+  const profile = useDb ? await Profile.findById("portfolio", { _id: 0, photoPublicId: 0 }).lean() : seedData.profile;
+  const links = useDb
+    ? await SocialLinks.findById("portfolio", { _id: 0 }).lean()
+    : {
+      github: seedData.profile.github || "",
+      linkedin: seedData.profile.linkedin || "",
+      leetcode: "",
+      website: "",
+      email: seedData.profile.email || ""
+    };
+  const resume = useDb ? await Resume.findById("portfolio").lean() : null;
+  const downloadUrl = resume && isCloudinaryConfigured()
+    ? cloudinary.url(resume.publicId, {
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+      secure: true,
+      resource_type: "raw",
+      flags: "attachment"
+    })
+    : resume?.url || (!useDb ? seedData.profile.resume : "");
+  return {
+    ...(profile || seedData.profile),
+    ...links,
+    email: links?.email || profile?.email || "",
+    resume: downloadUrl || ""
+  };
+};
+
+app.get("/api/profile", async (req, res) => res.json({ data: await getPortfolioProfile() }));
 app.get("/api/projects", async (req, res) => res.json({ data: await read(req, Project, "projects") }));
-app.get("/api/skills", async (req, res) => res.json({ data: await read(req, Skill, "skills", { _id: 1 }) }));
+app.get("/api/skills", async (req, res) => res.json({ data: await read(req, Skill, "skills", { order: 1, _id: 1 }) }));
 app.get("/api/experience", async (req, res) => res.json({ data: await read(req, Experience, "experience") }));
+app.get("/api/social-links", async (req, res) => {
+  const data = useDb
+    ? await SocialLinks.findById("portfolio", { _id: 0 }).lean()
+    : {
+      github: seedData.profile.github || "",
+      linkedin: seedData.profile.linkedin || "",
+      leetcode: "",
+      website: "",
+      email: seedData.profile.email || ""
+    };
+  res.json({ data: data || { github: "", linkedin: "", leetcode: "", website: "", email: "" } });
+});
+app.get("/api/resume", async (req, res) => {
+  const resume = useDb ? await Resume.findById("portfolio").lean() : null;
+  if (!resume) return res.json({ data: !useDb && seedData.profile.resume ? { url: seedData.profile.resume } : null });
+  const downloadUrl = isCloudinaryConfigured()
+    ? cloudinary.url(resume.publicId, {
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+      secure: true,
+      resource_type: "raw",
+      flags: "attachment"
+    })
+    : resume.url;
+  res.json({ data: {
+    url: resume.url,
+    downloadUrl,
+    fileName: resume.fileName,
+    bytes: resume.bytes,
+    uploadedAt: resume.uploadedAt
+  } });
+});
 
 app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), async (req, res) => {
   const expectedPassword = process.env.ADMIN_PASSWORD;
@@ -146,7 +347,7 @@ app.post("/api/admin/login", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), asy
 });
 
 app.get("/api/admin/projects", requireDatabase, requireAdmin, async (req, res) => {
-  const projects = await Project.find({}, { _id: 0 }).sort({ order: 1 }).lean();
+  const projects = await Project.find({}, { thumbnailPublicId: 0 }).sort({ order: 1 }).lean();
   res.json({ data: projects });
 });
 
@@ -154,9 +355,8 @@ app.post("/api/admin/projects", requireDatabase, requireAdmin, async (req, res, 
   const { project, error } = readProjectInput(req.body);
   if (error) return res.status(400).json({ data: { error } });
   try {
-    const lastProject = await Project.findOne().sort({ order: -1 }).select({ order: 1 }).lean();
-    const saved = await Project.create({ ...project, slug: projectSlug(project.title), order: (lastProject?.order ?? 0) + 1 });
-    res.status(201).json({ data: { ...project, slug: saved.slug, order: saved.order } });
+    const saved = await Project.create({ ...project, slug: projectSlug(project.title) });
+    res.status(201).json({ data: { ...saved.toObject(), thumbnailPublicId: undefined } });
   } catch (writeError) {
     handleProjectWriteError(writeError, res, next);
   }
@@ -166,12 +366,23 @@ app.put("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (req, 
   const { project, error } = readProjectInput(req.body);
   if (error) return res.status(400).json({ data: { error } });
   try {
+    const current = await Project.findOne({ slug: req.params.slug }).select({ thumbnailPublicId: 1, thumbnail: 1 }).lean();
+    if (!current) return res.status(404).json({ data: { error: "Project not found." } });
     const saved = await Project.findOneAndUpdate(
       { slug: req.params.slug },
-      { ...project, slug: projectSlug(project.title) },
-      { returnDocument: "after", runValidators: true, projection: { _id: 0 } }
+      {
+        ...project,
+        slug: projectSlug(project.title),
+        thumbnailPublicId: project.thumbnail === current.thumbnail
+          ? current.thumbnailPublicId
+          : project.thumbnailPublicId
+      },
+      { returnDocument: "after", runValidators: true, projection: { thumbnailPublicId: 0 } }
     ).lean();
     if (!saved) return res.status(404).json({ data: { error: "Project not found." } });
+    if (current.thumbnailPublicId && current.thumbnail !== project.thumbnail) {
+      await deleteCloudinaryAsset(current.thumbnailPublicId);
+    }
     res.json({ data: saved });
   } catch (writeError) {
     handleProjectWriteError(writeError, res, next);
@@ -181,6 +392,201 @@ app.put("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (req, 
 app.delete("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (req, res) => {
   const deleted = await Project.findOneAndDelete({ slug: req.params.slug });
   if (!deleted) return res.status(404).json({ data: { error: "Project not found." } });
+  await deleteCloudinaryAsset(deleted.thumbnailPublicId);
+  res.json({ data: { ok: true } });
+});
+
+app.get("/api/admin/profile", requireDatabase, requireAdmin, async (req, res) => {
+  res.json({ data: await getPortfolioProfile() });
+});
+
+app.put("/api/admin/profile", requireDatabase, requireAdmin, async (req, res) => {
+  const { profile, error } = readProfileInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  const current = await Profile.findById("portfolio").select({ photo: 1, photoPublicId: 1 }).lean();
+  const saved = await Profile.findByIdAndUpdate(
+    "portfolio",
+    {
+      ...profile,
+      photoPublicId: profile.photo === current?.photo
+        ? current?.photoPublicId || ""
+        : profile.photoPublicId
+    },
+    { upsert: true, returnDocument: "after", runValidators: true, projection: { _id: 0, photoPublicId: 0 } }
+  ).lean();
+  await SocialLinks.findByIdAndUpdate("portfolio", { email: profile.email }, { upsert: true, runValidators: true });
+  if (current?.photoPublicId && current.photo !== profile.photo) await deleteCloudinaryAsset(current.photoPublicId);
+  res.json({ data: { ...saved, ...(await getPortfolioProfile()) } });
+});
+
+app.put("/api/admin/social-links", requireDatabase, requireAdmin, async (req, res) => {
+  const { links, error } = readSocialLinksInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  const saved = await SocialLinks.findByIdAndUpdate("portfolio", links, {
+    upsert: true, returnDocument: "after", runValidators: true, projection: { _id: 0 }
+  }).lean();
+  await Profile.findByIdAndUpdate("portfolio", { email: links.email }, { upsert: true, runValidators: true });
+  res.json({ data: saved });
+});
+
+app.post("/api/admin/uploads/image", requireDatabase, requireAdmin, (req, res, next) => {
+  if (!isCloudinaryConfigured()) {
+    return res.status(503).json({ data: { error: "Configure Cloudinary credentials to enable persistent image uploads." } });
+  }
+  fileUpload.single("file")(req, res, error => {
+    if (error) return next(error);
+    if (!req.file || !isValidImage(req.file)) {
+      return res.status(400).json({ data: { error: "Upload a valid JPEG, PNG, or WebP image (maximum 5 MB)." } });
+    }
+    uploadToCloudinary(req.file, { resource_type: "image", allowed_formats: ["jpg", "jpeg", "png", "webp"] })
+      .then(asset => res.status(201).json({ data: { url: asset.secure_url, publicId: asset.public_id } }))
+      .catch(next);
+  });
+});
+
+app.post("/api/admin/resume", requireDatabase, requireAdmin, (req, res, next) => {
+  if (!isCloudinaryConfigured()) {
+    return res.status(503).json({ data: { error: "Configure Cloudinary credentials to enable persistent resume uploads." } });
+  }
+  fileUpload.single("file")(req, res, error => {
+    if (error) return next(error);
+    const file = req.file;
+    if (!file || file.mimetype !== "application/pdf" ||
+      path.extname(file.originalname).toLowerCase() !== ".pdf" || !hasPdfSignature(file.buffer)) {
+      return res.status(400).json({ data: { error: "Upload a valid PDF resume (maximum 5 MB)." } });
+    }
+    uploadToCloudinary(file, {
+      resource_type: "raw",
+      format: "pdf",
+      use_filename: false,
+      public_id: `resume-${Date.now()}.pdf`
+    }).then(async asset => {
+      let persisted = false;
+      try {
+        const current = await Resume.findById("portfolio").lean();
+        const saved = await Resume.findByIdAndUpdate("portfolio", {
+          url: asset.secure_url,
+          publicId: asset.public_id,
+          fileName: path.basename(file.originalname).replaceAll("\\", "/").slice(-180),
+          bytes: file.size,
+          uploadedAt: new Date()
+        }, { upsert: true, returnDocument: "after", runValidators: true, projection: { _id: 0 } }).lean();
+        persisted = true;
+        if (current?.publicId) await deleteCloudinaryAsset(current.publicId, "raw");
+        const downloadUrl = cloudinary.url(saved.publicId, {
+          cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+          secure: true,
+          resource_type: "raw",
+          flags: "attachment"
+        });
+        res.status(201).json({ data: {
+          url: saved.url, downloadUrl, fileName: saved.fileName,
+          bytes: saved.bytes, uploadedAt: saved.uploadedAt
+        } });
+      } catch (writeError) {
+        if (!persisted) {
+          try {
+            await deleteCloudinaryAsset(asset.public_id, "raw");
+          } catch (cleanupError) {
+            console.error("Could not clean up an unreferenced resume upload.", cleanupError);
+          }
+        }
+        next(writeError);
+      }
+    }).catch(next);
+  });
+});
+
+app.delete("/api/admin/resume", requireDatabase, requireAdmin, async (req, res) => {
+  if (!isCloudinaryConfigured()) {
+    return res.status(503).json({ data: { error: "Configure Cloudinary credentials before deleting the stored resume." } });
+  }
+  const resume = await Resume.findById("portfolio");
+  if (!resume) return res.status(404).json({ data: { error: "No resume is currently uploaded." } });
+  await deleteCloudinaryAsset(resume.publicId, "raw");
+  await Resume.deleteOne({ _id: "portfolio" });
+  res.json({ data: { ok: true } });
+});
+
+app.get("/api/admin/skills", requireDatabase, requireAdmin, async (req, res) => {
+  res.json({ data: await Skill.find().sort({ order: 1, _id: 1 }).lean() });
+});
+
+app.post("/api/admin/skills", requireDatabase, requireAdmin, async (req, res, next) => {
+  const { skill, error } = readSkillInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  try {
+    const saved = await Skill.create(skill);
+    res.status(201).json({ data: saved });
+  } catch (writeError) {
+    if (writeError?.code === 11000) return res.status(409).json({ data: { error: "That skill category already exists." } });
+    next(writeError);
+  }
+});
+
+app.put("/api/admin/skills/:id", requireDatabase, requireAdmin, async (req, res, next) => {
+  if (!isValidDocumentId(req.params.id)) return res.status(400).json({ data: { error: "Skill category ID is invalid." } });
+  const { skill, error } = readSkillInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  try {
+    const saved = await Skill.findByIdAndUpdate(req.params.id, skill, {
+      returnDocument: "after", runValidators: true
+    }).lean();
+    if (!saved) return res.status(404).json({ data: { error: "Skill category not found." } });
+    res.json({ data: saved });
+  } catch (writeError) {
+    if (writeError?.code === 11000) return res.status(409).json({ data: { error: "That skill category already exists." } });
+    next(writeError);
+  }
+});
+
+app.delete("/api/admin/skills/:id", requireDatabase, requireAdmin, async (req, res) => {
+  if (!isValidDocumentId(req.params.id)) return res.status(400).json({ data: { error: "Skill category ID is invalid." } });
+  const deleted = await Skill.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ data: { error: "Skill category not found." } });
+  res.json({ data: { ok: true } });
+});
+
+app.get("/api/admin/experience", requireDatabase, requireAdmin, async (req, res) => {
+  res.json({ data: await Experience.find().sort({ order: 1 }).lean() });
+});
+
+app.post("/api/admin/experience", requireDatabase, requireAdmin, async (req, res, next) => {
+  const { experience, error } = readExperienceInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  try {
+    const saved = await Experience.create({
+      ...experience,
+      slug: projectSlug(`${experience.org}-${experience.title}`)
+    });
+    res.status(201).json({ data: saved });
+  } catch (writeError) {
+    if (writeError?.code === 11000) return res.status(409).json({ data: { error: "An experience entry with that organization and designation already exists." } });
+    next(writeError);
+  }
+});
+
+app.put("/api/admin/experience/:id", requireDatabase, requireAdmin, async (req, res, next) => {
+  if (!isValidDocumentId(req.params.id)) return res.status(400).json({ data: { error: "Experience entry ID is invalid." } });
+  const { experience, error } = readExperienceInput(req.body);
+  if (error) return res.status(400).json({ data: { error } });
+  try {
+    const saved = await Experience.findByIdAndUpdate(req.params.id, {
+      ...experience,
+      slug: projectSlug(`${experience.org}-${experience.title}`)
+    }, { returnDocument: "after", runValidators: true }).lean();
+    if (!saved) return res.status(404).json({ data: { error: "Experience entry not found." } });
+    res.json({ data: saved });
+  } catch (writeError) {
+    if (writeError?.code === 11000) return res.status(409).json({ data: { error: "An experience entry with that organization and designation already exists." } });
+    next(writeError);
+  }
+});
+
+app.delete("/api/admin/experience/:id", requireDatabase, requireAdmin, async (req, res) => {
+  if (!isValidDocumentId(req.params.id)) return res.status(400).json({ data: { error: "Experience entry ID is invalid." } });
+  const deleted = await Experience.findByIdAndDelete(req.params.id);
+  if (!deleted) return res.status(404).json({ data: { error: "Experience entry not found." } });
   res.json({ data: { ok: true } });
 });
 
@@ -203,25 +609,27 @@ app.post("/api/match", rateLimit({ windowMs: 60_000, limit: 20 }), async (req, r
 app.post("/api/chat", rateLimit({ windowMs: 60_000, limit: 30 }), async (req, res) => {
   const message = String(req.body?.message ?? "").trim().slice(0, 500).toLowerCase();
   if (!message) return res.status(400).json({ data: { error: "Please enter a question." } });
-  const profile = seedData.profile;
+  const profile = await getPortfolioProfile();
   const projects = await read(req, Project, "projects");
   const skills = await read(req, Skill, "skills", { _id: 1 });
   const experience = await read(req, Experience, "experience");
+  const owner = profile.name || "The portfolio owner";
+  const availability = profile.availability === false ? "not currently available" : "open to opportunities";
   let answer;
   if (/project|built|work/i.test(message)) {
-    answer = `Aditya's portfolio projects include ${projects.map(p => p.title).join(", ")}. ${projects[0]?.summary ?? ""}`;
+    answer = `${owner}'s portfolio projects include ${projects.map(p => p.title).join(", ")}. ${projects[0]?.summary ?? ""}`;
   } else if (/skill|technolog|stack|know/i.test(message)) {
-    answer = `Aditya works across ${skills.flatMap(s => s.items).join(", ")}.`;
+    answer = `${owner} works across ${skills.flatMap(s => s.items).join(", ")}.`;
   } else if (/experience|intern|education|study/i.test(message)) {
     answer = experience.length
-      ? `Verified portfolio experience: ${experience.map(e => `${e.title} at ${e.org} (${e.period})`).join("; ")}. Education: ${profile.batch}.`
-      : `Aditya is in the ${profile.batch}.`;
+      ? `Verified portfolio experience: ${experience.map(e => `${e.title} at ${e.org} (${e.period})`).join("; ")}. Education: ${profile.education || profile.batch}.`
+      : `${owner} studied ${profile.education || profile.batch}.`;
   } else if (/contact|email|reach|hire|available|opportun/i.test(message)) {
     answer = profile.email
-      ? `Aditya is open to software developer opportunities. You can reach him at ${profile.email}.`
-      : "Aditya is open to fresher software developer opportunities. Use the contact form to send a message.";
+      ? `${owner} is ${availability}. You can reach out at ${profile.email}.`
+      : `${owner} is ${availability}. Use the contact form to send a message.`;
   } else {
-    answer = `${profile.name} is a ${profile.role}. ${profile.tagline} He is based around ${profile.locations}.`;
+    answer = `${owner} is a ${profile.role}. ${profile.tagline} Preferred locations: ${profile.locations}.`;
   }
   res.json({ data: { answer } });
 });
@@ -245,6 +653,12 @@ app.use(express.static(dist));
 app.use((req, res) => res.sendFile(path.join(dist, "index.html")));
 app.use((err, req, res, next) => {
   console.error(err);
+  if (err instanceof multer.MulterError) {
+    const status = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+    return res.status(status).json({
+      data: { error: status === 413 ? "The upload exceeds the 5 MB limit." : "The uploaded file could not be processed." }
+    });
+  }
   res.status(err.status || 500).json({ data: { error: "Server error" } });
 });
 

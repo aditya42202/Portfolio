@@ -1,16 +1,17 @@
 # Premium Developer Portfolio
 
-## Personal data
-Edit verified information in `server/data.js`: name, role, tagline, education, locations,
-email, GitHub, LinkedIn, resume and profile photo. Projects can be managed at `/admin`;
-the private editor can add, edit and delete project details, technologies, live URLs and
-source URLs. “View details” opens the configured live URL.
+## Portfolio CMS
+Manage the portfolio at `/admin` using the server-side `ADMIN_PASSWORD`. The dashboard
+edits the profile, projects, resume, social links, skill categories, and experience.
+Changes are persisted to MongoDB and served by the public portfolio API without a
+frontend rebuild. Initial project, skill, experience, profile, and social-link content is
+seeded from `server/data.js` only when the corresponding MongoDB records are missing.
+Without MongoDB, public content falls back to `server/data.js` and admin editing is
+disabled.
 
-Set both `MONGODB_URI` and an `ADMIN_PASSWORD` of at least 16 characters in `.env` to enable the editor.
-Project, skill and experience defaults are inserted into MongoDB only when their
-collections are first initialized, so dashboard changes (including removing all projects)
-survive server restarts. Without MongoDB, the public portfolio uses the local data file
-and the editor is unavailable. Contact storage also requires MongoDB.
+Set `MONGODB_URI` and an `ADMIN_PASSWORD` of at least 16 characters in `.env`. Configure
+Cloudinary to enable persistent image and PDF uploads; uploaded assets are never kept on
+the Render instance's temporary filesystem.
 
 ## Local setup
 Requirements: Node.js 20+.
@@ -24,10 +25,9 @@ npm start
 ```
 
 Open `http://localhost:5000`.
-Open `http://localhost:5000/admin` to sign in and manage projects. Configure the same
-environment variables in your hosting provider to use the editor after deployment.
-Running `npm run seed` replaces the project, skill and experience collections with
-`server/data.js` defaults.
+Open `http://localhost:5000/admin` to sign in and manage the portfolio. Running
+`npm run seed` replaces project, skill, and experience records with `server/data.js`
+defaults and refreshes the profile and social links.
 
 For separate development servers:
 
@@ -43,6 +43,16 @@ The Vite development URL is `http://localhost:5173`.
 - `GET /api/projects`
 - `GET /api/skills`
 - `GET /api/experience`
+- `GET /api/resume`
+- `GET /api/social-links`
+- `POST /api/admin/login` and `POST /api/admin/logout`
+- `GET|PUT /api/admin/profile`
+- `GET|POST /api/admin/projects`; `PUT|DELETE /api/admin/projects/:slug`
+- `POST|DELETE /api/admin/resume`
+- `POST /api/admin/uploads/image`
+- `GET|POST /api/admin/skills`; `PUT|DELETE /api/admin/skills/:id`
+- `GET|POST /api/admin/experience`; `PUT|DELETE /api/admin/experience/:id`
+- `PUT /api/admin/social-links`
 - `POST /api/match` with `{ "jd": "job description" }`
 - `POST /api/chat` with `{ "message": "question" }`
 - `POST /api/contact` with `{ "name", "email", "body" }`
@@ -73,10 +83,31 @@ For Vercel:
 Required Render environment variables:
 
 - `MONGODB_URI`: MongoDB connection string. Required for contact-message storage
-  and the admin project editor; public data falls back to `server/data.js` when
+  and the admin dashboard; public data falls back to `server/data.js` when
   it is absent.
 - `ADMIN_PASSWORD`: administrator password of at least 16 characters. Keep it
   as a server-side Render secret and never prefix it with `VITE_`.
+- `NODE_ENV=production` is set by the Render blueprint so the admin session cookie
+  is sent with the `Secure` attribute.
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`:
+  server-only credentials required for profile/project image and resume uploads.
+  `CLOUDINARY_FOLDER` is optional and defaults to `portfolio`.
+
+### Cloudinary setup
+Create a Cloudinary account and API key, then add the cloud name, API key, and API
+secret to the Render service's environment variables (or `.env` for local work).
+Keep these values private and do not add them to Vercel variables prefixed with
+`VITE_`. The dashboard accepts JPEG, PNG, and WebP images and PDF resumes up to 5 MB.
+
+### Vercel / Render deployment
+Keep the repository root as the Vercel project root, `npm run build` as the build
+command, and `dist` as the output directory. The existing Vercel rewrites continue
+to proxy `/api/*` to Render, so browser API calls and the HttpOnly admin session
+cookie stay same-origin; no browser-side API URL or permissive CORS configuration
+is needed. Render continues to use `npm install && npm run build` and `npm start`.
+Add the MongoDB and Cloudinary values to Render's environment settings, deploy the
+backend, then deploy the unchanged Vercel project. Admin edits are read at runtime
+from the backend and do not require a Vercel redeployment.
 
 Vercel handles the browser-facing API proxy, so browser requests remain
 same-origin and the backend does not need permissive CORS settings. Configure

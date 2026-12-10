@@ -2,7 +2,9 @@
   "name": "xray-portfolio",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.19.0" },
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "build": "npm ci --prefix client --include=dev && npm run build --prefix client",
     "start": "node server/index.js",
@@ -12,10 +14,12 @@
     "seed": "node server/seed.js"
   },
   "dependencies": {
+    "cloudinary": "^2.11.0",
+    "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
     "mongoose": "^9.13.3",
-    "dotenv": "^16.5.0"
+    "multer": "^2.5.0"
   }
 }
