@@ -30,6 +30,8 @@ async function request(apiPath, options = {}) {
 describe("Express API", () => {
   it("proxies API routes to Render before applying the SPA fallback", async () => {
     const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+    expect(config.buildCommand).toBe("npm run build");
+    expect(config.outputDirectory).toBe("dist");
     expect(config.rewrites.slice(0, 2)).toEqual([
       { source: "/api", destination: "https://portfolio-n9cg.onrender.com/api" },
       {

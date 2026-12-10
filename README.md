@@ -56,11 +56,10 @@ Start command: `npm start`
 
 For Vercel:
 
-1. Import this repository and keep the project root directory as `.`.
-2. Select the Vite framework preset, set the build command to `npm run build`,
-   and set the output directory to `client/dist`. The included `vercel.json`
-   proxies `/api/*` requests to the Render backend and sends other paths to the
-   React SPA.
+1. Import this repository and keep the project root directory as `./`.
+2. Select the Other framework preset, set the build command to `npm run build`,
+   and set the output directory to `dist`. The included `vercel.json` proxies
+   `/api/*` requests to the Render backend and sends other paths to the React SPA.
 3. Use Node.js 22.x (Node.js 20.19 or newer is required).
 4. Configure `MONGODB_URI` and `ADMIN_PASSWORD` as Render environment secrets;
    they are only needed by the backend. Do not put backend secrets in frontend

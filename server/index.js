@@ -240,7 +240,7 @@ app.post("/api/contact", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), async (
 
 app.use("/api", (req, res) => res.status(404).json({ data: { error: "Route not found" } }));
 
-const dist = path.join(dir, "../client/dist");
+const dist = path.join(dir, "../dist");
 app.use(express.static(dist));
 app.use((req, res) => res.sendFile(path.join(dist, "index.html")));
 app.use((err, req, res, next) => {
