@@ -17,6 +17,7 @@ vi.mock("./seed.js", () => ({ seedIfEmpty: vi.fn() }));
 let server;
 let baseUrl;
 let savedMessage;
+let requestNumber = 0;
 
 beforeAll(async () => {
   vi.stubEnv("VERCEL", "1");
@@ -29,6 +30,7 @@ beforeAll(async () => {
   vi.stubEnv("SMTP_SECURE", "false");
   vi.stubEnv("SMTP_USER", "smtp-user");
   vi.stubEnv("SMTP_PASS", "smtp-password");
+  vi.stubEnv("RESEND_API_KEY", "");
   vi.stubEnv("CONTACT_RECEIVER_EMAIL", "owner@example.com");
   vi.stubEnv("CONTACT_SENDER_EMAIL", "portfolio@example.com");
   vi.spyOn(mongoose, "connect").mockResolvedValue(mongoose);
@@ -49,6 +51,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv("RESEND_API_KEY", "");
   savedMessage = null;
   mailMocks.createTransport.mockReturnValue({ sendMail: mailMocks.sendMail });
   mailMocks.sendMail.mockResolvedValue({ messageId: "test-message" });
@@ -80,13 +83,69 @@ async function postContact(payload = contactPayload, key = "test-submission-key-
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Idempotency-Key": key
+      "Idempotency-Key": key,
+      "X-Forwarded-For": `192.0.2.${++requestNumber}`
     },
     body: JSON.stringify(payload)
   });
 }
 
 describe("contact email delivery", () => {
+  it("sends contact notifications through Resend over HTTPS when configured", async () => {
+    vi.stubEnv("RESEND_API_KEY", "test-resend-api-key");
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((url, options) => {
+      if (url === "https://api.resend.com/emails") {
+        return Promise.resolve(new Response(JSON.stringify({ id: "email-id" }), { status: 200 }));
+      }
+      return originalFetch(url, options);
+    });
+
+    try {
+      const response = await postContact();
+
+      expect(response.status).toBe(201);
+      expect(fetchSpy).toHaveBeenCalledWith("https://api.resend.com/emails", expect.objectContaining({
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-resend-api-key",
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: "portfolio@example.com",
+          to: ["owner@example.com"],
+          reply_to: "ada@example.com",
+          subject: `Portfolio contact message from ${contactPayload.name}`,
+          text: `Name: ${contactPayload.name}\nEmail: ${contactPayload.email}\n\nMessage:\n${contactPayload.body}`
+        })
+      }));
+      expect(mailMocks.createTransport).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("reports Resend API errors and keeps the message available for retry", async () => {
+    vi.stubEnv("RESEND_API_KEY", "test-resend-api-key");
+    const originalFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((url, options) => {
+      if (url === "https://api.resend.com/emails") {
+        return Promise.resolve(new Response(JSON.stringify({ message: "Invalid sender" }), { status: 403 }));
+      }
+      return originalFetch(url, options);
+    });
+
+    try {
+      const response = await postContact();
+
+      expect(response.status).toBe(502);
+      expect(savedMessage.emailStatus).toBe("failed");
+      expect(JSON.stringify(await response.json())).not.toContain("test-resend-api-key");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("saves the message, sends a notification with replyTo, and returns the success contract", async () => {
     const response = await postContact();
 

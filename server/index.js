@@ -107,6 +107,7 @@ const redactSecrets = value => {
   const secrets = [
     process.env.CLOUDINARY_API_KEY,
     process.env.CLOUDINARY_API_SECRET,
+    process.env.RESEND_API_KEY,
     process.env.SMTP_USER,
     process.env.SMTP_PASS
   ].filter(Boolean);
@@ -779,18 +780,30 @@ const contactRateLimit = rateLimit({
 });
 
 const contactEmailConfig = () => {
-  const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS,
+  const { RESEND_API_KEY, SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS,
     CONTACT_RECEIVER_EMAIL, CONTACT_SENDER_EMAIL } = process.env;
-  const port = Number(SMTP_PORT);
   const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailPattern.test(CONTACT_RECEIVER_EMAIL || "") ||
+    !emailPattern.test(CONTACT_SENDER_EMAIL || "")) {
+    throw new Error("Contact email sender and receiver addresses are not configured correctly.");
+  }
+  if (RESEND_API_KEY?.trim()) {
+    return {
+      provider: "resend",
+      apiKey: RESEND_API_KEY.trim(),
+      receiver: CONTACT_RECEIVER_EMAIL.trim(),
+      sender: CONTACT_SENDER_EMAIL.trim()
+    };
+  }
+
+  const port = Number(SMTP_PORT);
   const secure = SMTP_SECURE.trim().toLowerCase();
   if (!SMTP_HOST?.trim() || !Number.isInteger(port) || port < 1 || port > 65535 ||
-    !["true", "false"].includes(secure) ||
-    !SMTP_USER || !SMTP_PASS || !emailPattern.test(CONTACT_RECEIVER_EMAIL || "") ||
-    !emailPattern.test(CONTACT_SENDER_EMAIL || "")) {
+    !["true", "false"].includes(secure) || !SMTP_USER || !SMTP_PASS) {
     throw new Error("Contact email delivery is not configured correctly.");
   }
   return {
+    provider: "smtp",
     host: SMTP_HOST.trim(),
     port,
     secure: secure === "true",
@@ -803,6 +816,31 @@ const contactEmailConfig = () => {
 let contactTransporter;
 const deliverContactEmail = async ({ name, email, body }) => {
   const config = contactEmailConfig();
+  if (config.provider === "resend") {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from: config.sender,
+        to: [config.receiver],
+        reply_to: email,
+        subject: `Portfolio contact message from ${name}`,
+        text: `Name: ${name}\nEmail: ${email}\n\nMessage:\n${body}`
+      })
+    });
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => ({}));
+      throw Object.assign(
+        new Error(errorBody.message || `Resend API returned HTTP ${response.status}.`),
+        { code: response.status }
+      );
+    }
+    return;
+  }
+
   contactTransporter ||= nodemailer.createTransport({
     host: config.host,
     port: config.port,

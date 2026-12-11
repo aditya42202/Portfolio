@@ -94,14 +94,18 @@ Required Render environment variables:
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`:
   server-only credentials required for profile/project image and resume uploads.
   `CLOUDINARY_FOLDER` is optional and defaults to `portfolio`.
+- `RESEND_API_KEY`: optional Resend API key for HTTPS contact-email delivery.
+  When set, it is preferred over SMTP and avoids SMTP network timeouts.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, and `SMTP_PASS`: SMTP
-  connection settings used only by the backend to send contact notifications.
+  fallback settings used only by the backend to send contact notifications.
 - `CONTACT_RECEIVER_EMAIL` and `CONTACT_SENDER_EMAIL`: notification destination
   and the verified sender address. The visitor's email is used as `replyTo`.
 
-Contact submissions are saved in MongoDB before attempting email delivery. If
-SMTP delivery fails, the API reports the failure and keeps the message available
-for an idempotent retry; SMTP credentials must only be configured in Render.
+Contact submissions are saved in MongoDB before attempting email delivery. Add a
+Resend API key and a verified `CONTACT_SENDER_EMAIL` in Render to deliver email
+over HTTPS. If no Resend key is configured, delivery uses SMTP. If delivery fails,
+the API reports the failure and keeps the message available for an idempotent retry.
+Email provider credentials must only be configured in Render.
 
 ### Cloudinary setup
 Create a Cloudinary account and API key, then add the cloud name, API key, and API
