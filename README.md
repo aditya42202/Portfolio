@@ -50,6 +50,7 @@ The Vite development URL is `http://localhost:5173`.
 - `GET|POST /api/admin/projects`; `PUT|DELETE /api/admin/projects/:slug`
 - `POST|DELETE /api/admin/resume`
 - `POST /api/admin/uploads/image`
+- `POST /api/admin/cloudinary/diagnostics` (authenticated, temporary upload test)
 - `GET|POST /api/admin/skills`; `PUT|DELETE /api/admin/skills/:id`
 - `GET|POST /api/admin/experience`; `PUT|DELETE /api/admin/experience/:id`
 - `PUT /api/admin/social-links`
@@ -107,6 +108,9 @@ Create a Cloudinary account and API key, then add the cloud name, API key, and A
 secret to the Render service's environment variables (or `.env` for local work).
 Keep these values private and do not add them to Vercel variables prefixed with
 `VITE_`. The dashboard accepts JPEG, PNG, and WebP images and PDF resumes up to 5 MB.
+Use **Test Cloudinary** in the admin image controls to check the Render credentials
+and actual upload permission. The test removes its temporary image, and failed uploads
+show a redacted provider error in the admin alert.
 
 ### Vercel / Render deployment
 Keep the repository root as the Vercel project root, `npm run build` as the build

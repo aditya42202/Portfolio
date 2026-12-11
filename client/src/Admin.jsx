@@ -151,6 +151,15 @@ export default function AdminDashboard() {
     body.append("file", file);
     return request(endpoint, { method: "POST", body });
   };
+  const testCloudinary = async () => {
+    setBusy(true);
+    notify();
+    try {
+      const result = await request("/api/admin/cloudinary/diagnostics", { method: "POST" });
+      setNotice(result.message);
+    } catch (requestError) { fail(requestError); }
+    finally { setBusy(false); }
+  };
   const uploadProfileImage = async event => {
     setUploading(true);
     notify();
@@ -431,6 +440,9 @@ export default function AdminDashboard() {
                   fallback={<div className="cms-image-placeholder">Image unavailable</div>} />}</div>
               <label className="button secondary">Upload image<input type="file" accept="image/jpeg,image/png,image/webp"
                 onChange={uploadProfileImage} disabled={uploading} /></label>
+              <button className="button secondary" type="button" onClick={testCloudinary} disabled={busy || uploading}>
+                Test Cloudinary
+              </button>
               {profile.photo && <button className="button secondary" type="button"
                 onClick={() => setProfile(current => ({ ...current, photo: "", photoPublicId: "" }))}>Remove image</button>}
             </div>
@@ -478,6 +490,9 @@ export default function AdminDashboard() {
                     fallback={<div className="cms-image-placeholder">Image unavailable</div>} />}</div>
                 <label className="button secondary">Upload thumbnail<input type="file" accept="image/jpeg,image/png,image/webp"
                   onChange={uploadProjectImage} disabled={uploading} /></label>
+                <button className="button secondary" type="button" onClick={testCloudinary} disabled={busy || uploading}>
+                  Test Cloudinary
+                </button>
                 {projectForm.thumbnail && <button className="button secondary" type="button"
                   onClick={() => setProjectForm(current => ({ ...current, thumbnail: "", thumbnailPublicId: "" }))}>Remove thumbnail</button>}
               </div>

@@ -163,6 +163,11 @@ const uploadToCloudinary = (file, options) => new Promise((resolve, reject) => {
   stream.end(file.buffer);
 });
 
+const cloudinaryDiagnosticBuffer = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64"
+);
+
 class CloudinaryStorageError extends Error {
   constructor(cause) {
     super("Cloudinary could not complete the file operation.", { cause });
@@ -531,11 +536,49 @@ app.post("/api/admin/uploads/image", requireDatabase, requireAdmin, (req, res, n
     if (!req.file || !isValidImage(req.file)) {
       return res.status(400).json({ data: { error: "Upload a valid JPEG, PNG, or WebP image (maximum 5 MB)." } });
     }
-    uploadToCloudinary(req.file, { resource_type: "image", allowed_formats: ["jpg", "jpeg", "png", "webp"] })
+    uploadToCloudinary(req.file, { resource_type: "image" })
       .then(asset => res.status(201).json({ data: { url: asset.secure_url, publicId: asset.public_id } }))
       .catch(next);
   });
 });
+
+app.post(
+  "/api/admin/cloudinary/diagnostics",
+  requireDatabase,
+  requireAdmin,
+  rateLimit({ windowMs: 15 * 60_000, limit: 3 }),
+  async (req, res, next) => {
+    if (!isCloudinaryConfigured()) {
+      return res.status(503).json({
+        data: { error: "Cloudinary credentials are missing. Configure CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET in Render." }
+      });
+    }
+
+    let diagnosticAsset;
+    try {
+      await cloudinary.api.ping();
+      diagnosticAsset = await uploadToCloudinary(
+        { buffer: cloudinaryDiagnosticBuffer },
+        {
+          resource_type: "image",
+          folder: `${process.env.CLOUDINARY_FOLDER || "portfolio"}/diagnostics`,
+          public_id: `upload-check-${randomUUID()}`,
+          overwrite: false
+        }
+      );
+    } catch (error) {
+      return next(error instanceof CloudinaryStorageError
+        ? error
+        : new CloudinaryStorageError(error));
+    } finally {
+      if (diagnosticAsset?.public_id) {
+        await deleteReplacedCloudinaryAsset(diagnosticAsset.public_id);
+      }
+    }
+
+    res.json({ data: { ok: true, message: "Cloudinary authentication and image upload are working." } });
+  }
+);
 
 app.post("/api/admin/resume", requireDatabase, requireAdmin, (req, res, next) => {
   if (!isCloudinaryConfigured()) {
@@ -859,8 +902,14 @@ app.use((req, res) => res.sendFile(path.join(dist, "index.html")));
 app.use((err, req, res, next) => {
   if (err instanceof CloudinaryStorageError) {
     logCloudinaryError("file operation", err);
+    const details = providerErrorDetails(err.cause || err);
+    const providerMessage = details.message === "Unknown provider error"
+      ? "No provider message was returned."
+      : details.message;
     return res.status(502).json({
-      data: { error: "Cloudinary could not store or replace this file. Check the Cloudinary credentials and Render logs." }
+      data: {
+        error: `Cloudinary upload failed${details.code ? ` (${details.code})` : ""}: ${providerMessage} Check the Cloudinary credentials in Render.`
+      }
     });
   }
   console.error("API request failed.", {

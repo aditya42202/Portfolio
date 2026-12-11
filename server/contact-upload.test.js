@@ -167,6 +167,7 @@ describe("Cloudinary image uploads", () => {
     expect(response.status).toBe(201);
     expect((await response.json()).data.url).toMatch(/^https:\/\//);
     expect(cloudinary.uploader.upload_stream).toHaveBeenCalled();
+    expect(cloudinary.uploader.upload_stream.mock.calls[0][0]).not.toHaveProperty("allowed_formats");
   });
 
   it("rejects a file with an invalid image signature", async () => {
@@ -200,11 +201,48 @@ describe("Cloudinary image uploads", () => {
     });
 
     expect(response.status).toBe(502);
-    const responseBody = await response.text();
-    expect(responseBody).not.toContain(process.env.CLOUDINARY_API_SECRET);
+    const responseBody = await response.json();
+    expect(JSON.stringify(responseBody)).not.toContain(process.env.CLOUDINARY_API_SECRET);
     expect(logError).toHaveBeenCalledWith("Cloudinary file operation failed.", {
       code: 403,
       message: "Not authorized for [REDACTED]"
     });
+    expect(responseBody.data.error).toContain("Cloudinary upload failed (403): Not authorized for [REDACTED]");
+  });
+
+  it("verifies upload permission using a temporary image and removes the diagnostic asset", async () => {
+    vi.spyOn(cloudinary.api, "ping").mockResolvedValue({ status: "ok" });
+    vi.spyOn(cloudinary.uploader, "destroy").mockResolvedValue({ result: "ok" });
+    const response = await fetch(`${baseUrl}/api/admin/cloudinary/diagnostics`, {
+      method: "POST",
+      headers: { Cookie: "admin_session=test-session-token" }
+    });
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.ok).toBe(true);
+    expect(cloudinary.api.ping).toHaveBeenCalled();
+    expect(cloudinary.uploader.upload_stream.mock.calls[0][0]).toMatchObject({
+      resource_type: "image",
+      folder: "portfolio/diagnostics",
+      overwrite: false
+    });
+    expect(cloudinary.uploader.destroy).toHaveBeenCalledWith(
+      "portfolio/example",
+      { resource_type: "image" }
+    );
+  });
+
+  it("reports authenticated Cloudinary provider errors for failed diagnostics", async () => {
+    vi.spyOn(cloudinary.api, "ping").mockRejectedValue(
+      Object.assign(new Error("Invalid API key"), { http_code: 401 })
+    );
+    const response = await fetch(`${baseUrl}/api/admin/cloudinary/diagnostics`, {
+      method: "POST",
+      headers: { Cookie: "admin_session=test-session-token" }
+    });
+
+    expect(response.status).toBe(502);
+    expect((await response.json()).data.error).toContain("Cloudinary upload failed (401): Invalid API key");
+    expect(cloudinary.uploader.upload_stream).not.toHaveBeenCalled();
   });
 });
