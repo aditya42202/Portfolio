@@ -86,6 +86,9 @@ function Portfolio() {
   }, [data]);
 
   const profile = data.profile;
+  const displayName = profile?.name?.trim() || "Portfolio";
+  const [firstName, ...nameParts] = displayName.split(/\s+/);
+  const lastName = nameParts.join(" ");
   return (
     <div className="app">
       <div className="ambient ambient-one" /><div className="ambient ambient-two" />
@@ -107,18 +110,20 @@ function Portfolio() {
       <main id="top">
         <header className="hero" data-reveal>
           <div className="hero-copy">
-            <div className="availability"><span /> {profile?.availability === false ? "Not currently available" : "Open to opportunities"}</div>
-            <p className="eyebrow">HELLO, I'M</p>
+            <div className="availability"><span /> {profile?.availability === false ? "Not currently available" : "Open to opportunities"} <span className="availability-icon" aria-hidden="true">💼</span></div>
+            <p className="hero-greeting">Hello, I’m <span aria-hidden="true">👋</span><i /></p>
             {profile
-              ? <h1>{profile.name}<span>{profile.role}</span></h1>
+              ? <h1><span className="hero-name-first">{firstName}</span>{lastName && <span className="hero-name-accent">{lastName}</span>}</h1>
               : <h1>Portfolio</h1>}
+            {profile && <p className="hero-role"><span aria-hidden="true">&lt;/&gt;</span>{profile.role}</p>}
             <p className="hero-lead">{profile?.tagline || errors.profile || "Loading profile…"}</p>
             <div className="hero-actions">
-              <a className="button primary" href="#projects">View projects <span>↗</span></a>
-              {profile?.resume && <a className="button secondary" href={profile.resume} target="_blank" rel="noopener noreferrer" download>Download resume</a>}
-              <a className="button secondary" href="#contact">Contact me</a>
+              {profile?.resume && <a className="button primary" href={profile.resume} target="_blank" rel="noopener noreferrer" download><span aria-hidden="true">⇩</span> Download resume <span aria-hidden="true">↘</span></a>}
+              <a className={profile?.resume ? "button secondary" : "button primary"} href="#projects"><span aria-hidden="true">🚀</span> View projects <span aria-hidden="true">→</span></a>
+              <a className="button secondary" href="#contact"><span aria-hidden="true">✉</span> Contact me</a>
             </div>
             <div className="social-row">
+              <span className="social-label"><i />Let’s connect<i /></span>
               {profile?.github && <a href={profile.github} target="_blank" rel="noopener noreferrer" aria-label="GitHub">GH</a>}
               {profile?.linkedin && <a href={profile.linkedin} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn">in</a>}
               {profile?.leetcode && <a href={profile.leetcode} target="_blank" rel="noopener noreferrer" aria-label="LeetCode">LC</a>}
@@ -126,14 +131,12 @@ function Portfolio() {
             </div>
           </div>
           <div className="profile-visual" aria-label="Developer profile">
-            <div className="orbit orbit-a" /><div className="orbit orbit-b" />
+            <div className="profile-halo" />
             {profile && <div className="profile-card">
               {profile.photo
                 ? <ImageWithFallback src={profile.photo} alt={profile.name}
                     fallback={<div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>} />
                 : <div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>}
-              <div className={profile.availability === false ? "profile-status unavailable" : "profile-status"}><span />
-                {profile.availability === false ? "Not available" : "Available"}</div>
             </div>}
           </div>
         </header>

@@ -1,8 +1,8 @@
 // APNA DATA YAHAN EDIT KARO, phir `npm run seed` chalao.
 export const profile = {
-  name: "Aditya",
-  role: "Full Stack Developer",
-  tagline: "I build real-time and AI-integrated web applications.",
+  name: "Aditya Pandey",
+  role: "Java Full Stack Developer",
+  tagline: "I build real-time and AI-integrated web applications with React, Node.js and modern technologies.",
   about: "I enjoy turning complex ideas into clear, reliable experiences.",
   education: "Engineering",
   batch: "Engineering, 2026 batch",
