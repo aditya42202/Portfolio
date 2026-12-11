@@ -3,9 +3,10 @@ import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import mongoose from "mongoose";
+import nodemailer from "nodemailer";
 import { v2 as cloudinary } from "cloudinary";
 import multer from "multer";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as seedData from "./data.js";
@@ -25,12 +26,22 @@ if (useDb) {
 
 const app = express();
 app.set("trust proxy", 1);
-if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+const cloudinaryCredentials = {
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+  api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+  api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+};
+const missingCloudinaryCredentials = Object.entries(cloudinaryCredentials)
+  .filter(([, value]) => !value)
+  .map(([key]) => key);
+if (missingCloudinaryCredentials.length === 0) {
   cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET,
+    ...cloudinaryCredentials,
     secure: true
+  });
+} else if (!process.env.VERCEL) {
+  console.error("Cloudinary is not configured; missing environment variables.", {
+    missing: missingCloudinaryCredentials
   });
 }
 app.use(helmet({
@@ -89,7 +100,44 @@ const projectSlug = title => title.toLowerCase().normalize("NFKD")
   .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project";
 
 const isCloudinaryConfigured = () =>
-  Boolean(process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET);
+  missingCloudinaryCredentials.length === 0;
+
+const redactSecrets = value => {
+  let message = String(value || "Unknown provider error");
+  const secrets = [
+    process.env.CLOUDINARY_API_KEY,
+    process.env.CLOUDINARY_API_SECRET,
+    process.env.SMTP_USER,
+    process.env.SMTP_PASS
+  ].filter(Boolean);
+  for (const secret of secrets) message = message.split(secret).join("[REDACTED]");
+  return message;
+};
+
+const providerErrorDetails = error => {
+  const providerError = error?.error || error;
+  return {
+    code: providerError?.http_code ?? providerError?.responseCode ?? providerError?.code ??
+      error?.http_code ?? error?.responseCode ?? error?.code ?? null,
+    message: redactSecrets(providerError?.message || error?.message)
+  };
+};
+
+const logCloudinaryError = (operation, error) => {
+  console.error(`Cloudinary ${operation} failed.`, providerErrorDetails(error?.cause || error));
+};
+
+const validateCloudinaryConnection = async () => {
+  if (!isCloudinaryConfigured()) return;
+  try {
+    await cloudinary.api.ping();
+    console.info("Cloudinary credentials and API connection verified.");
+  } catch (error) {
+    logCloudinaryError("startup authentication check", error);
+  }
+};
+
+if (!process.env.VERCEL) void validateCloudinaryConnection();
 
 const fileUpload = multer({
   storage: multer.memoryStorage(),
@@ -100,7 +148,18 @@ const uploadToCloudinary = (file, options) => new Promise((resolve, reject) => {
   const stream = cloudinary.uploader.upload_stream({
     folder: process.env.CLOUDINARY_FOLDER || "portfolio",
     ...options
-  }, (error, result) => error ? reject(new CloudinaryStorageError(error)) : resolve(result));
+  }, (error, result) => {
+    if (error) return reject(new CloudinaryStorageError(error));
+    try {
+      const secureUrl = new URL(result?.secure_url);
+      if (secureUrl.protocol !== "https:" || !result?.public_id) {
+        throw new Error("Cloudinary returned an invalid secure image result.");
+      }
+      resolve(result);
+    } catch (resultError) {
+      reject(new CloudinaryStorageError(resultError));
+    }
+  });
   stream.end(file.buffer);
 });
 
@@ -122,6 +181,14 @@ const deleteCloudinaryAsset = async (publicId, resourceType = "image") => {
   } catch (error) {
     if (error instanceof CloudinaryStorageError) throw error;
     throw new CloudinaryStorageError(error);
+  }
+};
+
+const deleteReplacedCloudinaryAsset = async (publicId, resourceType = "image") => {
+  try {
+    await deleteCloudinaryAsset(publicId, resourceType);
+  } catch (error) {
+    logCloudinaryError("old asset cleanup after successful replacement", error);
   }
 };
 
@@ -405,7 +472,7 @@ app.put("/api/admin/projects/:slug", requireDatabase, requireAdmin, async (req, 
     ).lean();
     if (!saved) return res.status(404).json({ data: { error: "Project not found." } });
     if (current.thumbnailPublicId && current.thumbnail !== project.thumbnail) {
-      await deleteCloudinaryAsset(current.thumbnailPublicId);
+      await deleteReplacedCloudinaryAsset(current.thumbnailPublicId);
     }
     res.json({ data: saved });
   } catch (writeError) {
@@ -439,7 +506,9 @@ app.put("/api/admin/profile", requireDatabase, requireAdmin, async (req, res) =>
     { upsert: true, returnDocument: "after", runValidators: true, projection: { _id: 0, photoPublicId: 0 } }
   ).lean();
   await SocialLinks.findByIdAndUpdate("portfolio", { email: profile.email }, { upsert: true, runValidators: true });
-  if (current?.photoPublicId && current.photo !== profile.photo) await deleteCloudinaryAsset(current.photoPublicId);
+  if (current?.photoPublicId && current.photo !== profile.photo) {
+    await deleteReplacedCloudinaryAsset(current.photoPublicId);
+  }
   res.json({ data: { ...saved, ...(await getPortfolioProfile()) } });
 });
 
@@ -496,7 +565,7 @@ app.post("/api/admin/resume", requireDatabase, requireAdmin, (req, res, next) =>
           uploadedAt: new Date()
         }, { upsert: true, returnDocument: "after", runValidators: true, projection: { _id: 0 } }).lean();
         persisted = true;
-        if (current?.publicId) await deleteCloudinaryAsset(current.publicId, "raw");
+        if (current?.publicId) await deleteReplacedCloudinaryAsset(current.publicId, "raw");
         const downloadUrl = cloudinary.url(saved.publicId, {
           cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
           secure: true,
@@ -658,16 +727,128 @@ app.post("/api/chat", rateLimit({ windowMs: 60_000, limit: 30 }), async (req, re
   res.json({ data: { answer } });
 });
 
-app.post("/api/contact", rateLimit({ windowMs: 15 * 60_000, limit: 5 }), async (req, res) => {
-  if (!useDb) return res.status(503).json({ data: { error: "The contact form is unavailable right now." } });
-  const { name, email, body } = req.body ?? {};
-  try {
-    await Message.create({ name: String(name ?? ""), email: String(email ?? ""), body: String(body ?? "") });
-    res.status(201).json({ data: { ok: true } });
-  } catch (e) {
-    if (e.name !== "ValidationError") throw e;
-    res.status(400).json({ data: { error: "Please enter your name, a valid email and a message." } });
+const contactRateLimit = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 5,
+  handler: (req, res) => res.status(429).json({
+    data: { error: "Too many messages were submitted. Please try again later." }
+  })
+});
+
+const contactEmailConfig = () => {
+  const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS,
+    CONTACT_RECEIVER_EMAIL, CONTACT_SENDER_EMAIL } = process.env;
+  const port = Number(SMTP_PORT);
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const secure = SMTP_SECURE.trim().toLowerCase();
+  if (!SMTP_HOST?.trim() || !Number.isInteger(port) || port < 1 || port > 65535 ||
+    !["true", "false"].includes(secure) ||
+    !SMTP_USER || !SMTP_PASS || !emailPattern.test(CONTACT_RECEIVER_EMAIL || "") ||
+    !emailPattern.test(CONTACT_SENDER_EMAIL || "")) {
+    throw new Error("Contact email delivery is not configured correctly.");
   }
+  return {
+    host: SMTP_HOST.trim(),
+    port,
+    secure: secure === "true",
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+    receiver: CONTACT_RECEIVER_EMAIL.trim(),
+    sender: CONTACT_SENDER_EMAIL.trim()
+  };
+};
+
+let contactTransporter;
+const deliverContactEmail = async ({ name, email, body }) => {
+  const config = contactEmailConfig();
+  contactTransporter ||= nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    auth: config.auth
+  });
+  return contactTransporter.sendMail({
+    from: config.sender,
+    to: config.receiver,
+    replyTo: email,
+    subject: `Portfolio contact message from ${name}`,
+    text: `Name: ${name}\nEmail: ${email}\n\nMessage:\n${body}`
+  });
+};
+
+const contactSuccess = res => res.status(201).json({
+  data: { ok: true, message: "Your message has been sent successfully." }
+});
+
+app.post("/api/contact", contactRateLimit, async (req, res) => {
+  if (!useDb) return res.status(503).json({ data: { error: "The contact form is unavailable right now." } });
+  const input = req.body;
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return res.status(400).json({ data: { error: "Please enter your name, a valid email and a message." } });
+  }
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const email = typeof input.email === "string" ? input.email.trim() : "";
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const providedIdempotencyKey = req.get("Idempotency-Key")?.trim();
+  const idempotencyKey = providedIdempotencyKey || randomUUID();
+  if (!name || name.length > 80 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+    email.length > 254 || !body || body.length > 2000 ||
+    (providedIdempotencyKey && !/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey))) {
+    return res.status(400).json({ data: { error: "Enter a name (up to 80 characters), a valid email and a message (up to 2,000 characters)." } });
+  }
+
+  let message;
+  try {
+    message = await Message.findOne({ idempotencyKey });
+    if (message && (message.name !== name || message.email !== email || message.body !== body)) {
+      return res.status(409).json({ data: { error: "This submission key has already been used for a different message." } });
+    }
+    if (!message) {
+      try {
+        message = await Message.create({ name, email, body, idempotencyKey, emailStatus: "pending" });
+      } catch (writeError) {
+        if (writeError?.code !== 11000) throw writeError;
+        message = await Message.findOne({ idempotencyKey });
+        if (!message) throw writeError;
+      }
+    }
+  } catch (e) {
+    if (e.name === "ValidationError") {
+      return res.status(400).json({ data: { error: "Please enter your name, a valid email and a message." } });
+    }
+    throw e;
+  }
+
+  if (message.emailStatus === "sent") return contactSuccess(res);
+  const claimed = await Message.findOneAndUpdate(
+    {
+      _id: message._id,
+      $or: [
+        { emailStatus: { $in: ["pending", "failed"] } },
+        { emailStatus: "sending", updatedAt: { $lt: new Date(Date.now() - 2 * 60_000) } }
+      ]
+    },
+    { $set: { emailStatus: "sending" } },
+    { returnDocument: "after" }
+  );
+  if (!claimed) {
+    const latest = await Message.findById(message._id).lean();
+    if (latest?.emailStatus === "sent") return contactSuccess(res);
+    return res.status(409).json({
+      data: { error: "Your message is saved and its email notification is still processing. Please try again shortly." }
+    });
+  }
+
+  try {
+    await deliverContactEmail({ name, email, body });
+  } catch (deliveryError) {
+    console.error("Contact email delivery failed.", providerErrorDetails(deliveryError));
+    await Message.findByIdAndUpdate(message._id, { $set: { emailStatus: "failed" } });
+    return res.status(502).json({
+      data: { error: "Your message was saved, but we couldn't deliver its email notification. Please try again." }
+    });
+  }
+  await Message.findByIdAndUpdate(message._id, { $set: { emailStatus: "sent" } });
+  return contactSuccess(res);
 });
 
 app.use("/api", (req, res) => res.status(404).json({ data: { error: "Route not found" } }));
@@ -676,9 +857,15 @@ const dist = path.join(dir, "../dist");
 app.use(express.static(dist));
 app.use((req, res) => res.sendFile(path.join(dist, "index.html")));
 app.use((err, req, res, next) => {
+  if (err instanceof CloudinaryStorageError) {
+    logCloudinaryError("file operation", err);
+    return res.status(502).json({
+      data: { error: "Cloudinary could not store or replace this file. Check the Cloudinary credentials and Render logs." }
+    });
+  }
   console.error("API request failed.", {
     path: req.path,
-    error: err.cause?.message || err.message,
+    error: redactSecrets(err.message),
     name: err.name
   });
   if (err instanceof multer.MulterError) {
@@ -687,15 +874,10 @@ app.use((err, req, res, next) => {
       data: { error: status === 413 ? "The upload exceeds the 5 MB limit." : "The uploaded file could not be processed." }
     });
   }
-  if (err instanceof CloudinaryStorageError) {
-    return res.status(502).json({
-      data: { error: "Cloudinary could not store or replace this file. Check the Cloudinary credentials and Render logs." }
-    });
-  }
   res.status(err.status || 500).json({ data: { error: "Server error" } });
 });
 
 const port = process.env.PORT || 5000;
-if (!process.env.VERCEL) app.listen(port, () => console.log(`http://localhost:${port}`));
+if (!process.env.VERCEL) app.listen(port, () => console.log(`Server listening on port ${port}`));
 
 export { app };

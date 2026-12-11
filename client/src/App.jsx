@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AdminDashboard from "./Admin.jsx";
+import ImageWithFallback from "./ImageWithFallback.jsx";
 
 const nav = [
   ["About", "about"], ["Skills", "skills"], ["Projects", "projects"],
@@ -19,9 +20,11 @@ function Portfolio() {
   const [palette, setPalette] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
 
-  const api = useCallback(async (url, body) => {
+  const api = useCallback(async (url, body, options = {}) => {
     const res = await fetch(url, body ? {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options.headers },
+      body: JSON.stringify(body)
     } : undefined);
     const json = await res.json().catch(() => null);
     if (!res.ok) throw new Error(json?.data?.error || `Request failed (${res.status}).`);
@@ -126,7 +129,8 @@ function Portfolio() {
             <div className="orbit orbit-a" /><div className="orbit orbit-b" />
             {profile && <div className="profile-card">
               {profile.photo
-                ? <img src={profile.photo} alt={profile.name} />
+                ? <ImageWithFallback src={profile.photo} alt={profile.name}
+                    fallback={<div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>} />
                 : <div className="initials">{profile.name.slice(0, 2).toUpperCase()}</div>}
               <div className={profile.availability === false ? "profile-status unavailable" : "profile-status"}><span />
                 {profile.availability === false ? "Not available" : "Available"}</div>
@@ -449,7 +453,9 @@ function Projects({ projects, loading, error }) {
           <article className="project-card" key={project.slug} onClick={() => setSelected(project)}>
             <div className="project-preview">
               {project.thumbnail
-                ? <img className="project-thumbnail" src={project.thumbnail} alt={`${project.title} project thumbnail`} loading="lazy" />
+                ? <ImageWithFallback className="project-thumbnail" src={project.thumbnail}
+                    alt={`${project.title} project thumbnail`} loading="lazy"
+                    fallback={<><span className="preview-grid" /><span className="preview-code">&lt;/&gt;</span></>} />
                 : <><span className="preview-grid" /><span className="preview-code">&lt;/&gt;</span></>}
               <span className="project-index">{String(index + 1).padStart(2, "0")}</span>
             </div>
@@ -565,13 +571,33 @@ function Contact({ api, profile }) {
   const empty = { name: "", email: "", body: "" };
   const [form, setForm] = useState(empty);
   const [note, setNote] = useState("");
+  const [noteType, setNoteType] = useState("");
   const [sending, setSending] = useState(false);
-  const field = key => ({ value: form[key], required: true, onChange: e => setForm({ ...form, [key]: e.target.value }) });
+  const submissionKey = useRef(null);
+  const field = key => ({
+    value: form[key],
+    required: true,
+    onChange: e => {
+      submissionKey.current = null;
+      setForm(current => ({ ...current, [key]: e.target.value }));
+    }
+  });
   const submit = async event => {
     event.preventDefault();
     setSending(true);
-    try { await api("/api/contact", form); setForm(empty); setNote("Message received. Thank you."); }
-    catch (error) { setNote(error.message); }
+    submissionKey.current ||= crypto.randomUUID();
+    try {
+      const result = await api("/api/contact", form, {
+        headers: { "Idempotency-Key": submissionKey.current }
+      });
+      setForm(empty);
+      submissionKey.current = null;
+      setNote(result.message || "Your message has been sent successfully.");
+      setNoteType("success");
+    } catch (error) {
+      setNote(error.message);
+      setNoteType("error");
+    }
     finally { setSending(false); }
   };
   return (
@@ -585,11 +611,11 @@ function Contact({ api, profile }) {
         <form onSubmit={submit}>
           <div className="form-row">
             <input aria-label="Name" placeholder="Your name" maxLength="80" {...field("name")} />
-            <input aria-label="Email" type="email" placeholder="Email address" maxLength="120" {...field("email")} />
+            <input aria-label="Email" type="email" placeholder="Email address" maxLength="254" {...field("email")} />
           </div>
           <textarea aria-label="Message" rows="5" placeholder="Tell me about the opportunity…" maxLength="2000" {...field("body")} />
           <button className="button primary" disabled={sending}>{sending ? "Sending…" : "Send message"} <span>↗</span></button>
-          <p className="form-note" aria-live="polite">{note}</p>
+          <p className={`form-note ${noteType}`} aria-live="polite">{note}</p>
         </form>
       </div>
     </section>

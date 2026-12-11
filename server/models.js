@@ -65,9 +65,13 @@ export const Experience = model("Experience", new Schema({
 
 export const Message = model("Message", new Schema({
   name: { type: String, required: true, maxlength: 80 },
-  email: { type: String, required: true, maxlength: 120, match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ },
-  body: { type: String, required: true, maxlength: 2000 }
+  email: { type: String, required: true, maxlength: 254, match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ },
+  body: { type: String, required: true, maxlength: 2000 },
+  idempotencyKey: { type: String, select: false },
+  emailStatus: { type: String, enum: ["pending", "sending", "sent", "failed"], default: "pending" }
 }, { ...opts, timestamps: true }));
+
+Message.schema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 export const SeedState = model("SeedState", new Schema({ _id: String }, opts));
 

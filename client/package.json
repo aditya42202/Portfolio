@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "test": "vitest run --root .. server/index.test.js"
+    "test": "vitest run --root .. server/index.test.js server/contact-upload.test.js"
   },
   "dependencies": { "react": "^19.1.0", "react-dom": "^19.1.0" },
   "devDependencies": {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import ImageWithFallback from "./ImageWithFallback.jsx";
 
 const navigation = [
   ["Overview", "overview"],
@@ -426,7 +427,8 @@ export default function AdminDashboard() {
             <Field label="About me" name="about" multiline rows={5} value={profile.about} onChange={change(setProfile)} maxLength={5000} />
             <div className="cms-image-editor">
               <div><span>Profile image</span><p>JPEG, PNG, or WebP · up to 5 MB</p>
-                {profile.photo && <img src={profile.photo} alt="Current profile" />}</div>
+                {profile.photo && <ImageWithFallback src={profile.photo} alt="Current profile"
+                  fallback={<div className="cms-image-placeholder">Image unavailable</div>} />}</div>
               <label className="button secondary">Upload image<input type="file" accept="image/jpeg,image/png,image/webp"
                 onChange={uploadProfileImage} disabled={uploading} /></label>
               {profile.photo && <button className="button secondary" type="button"
@@ -444,7 +446,10 @@ export default function AdminDashboard() {
               {!projects.length ? <EmptyState text="No projects yet. Add your first project below." /> :
                 <div className="cms-item-list">{projects.map(project => (
                   <article className="cms-item" key={project.slug}>
-                    {project.thumbnail ? <img src={project.thumbnail} alt="" /> : <div className="cms-item-icon">◇</div>}
+                    {project.thumbnail
+                      ? <ImageWithFallback src={project.thumbnail} alt=""
+                          fallback={<div className="cms-item-icon">◇</div>} />
+                      : <div className="cms-item-icon">◇</div>}
                     <div className="cms-item-copy"><h3>{project.title}</h3><p>{project.summary}</p>
                       <small>Order {project.order} · {(project.stack || []).join(", ")}</small></div>
                     <div className="cms-item-actions">
@@ -468,7 +473,9 @@ export default function AdminDashboard() {
               <Field label="Technology stack" name="stack" value={projectForm.stack} onChange={change(setProjectForm)} placeholder="React, Node.js, MongoDB" />
               <div className="cms-image-editor">
                 <div><span>Project thumbnail</span><p>JPEG, PNG, or WebP · up to 5 MB</p>
-                  {projectForm.thumbnail && <img src={projectForm.thumbnail} alt="Project thumbnail preview" />}</div>
+                  {projectForm.thumbnail && <ImageWithFallback src={projectForm.thumbnail}
+                    alt="Project thumbnail preview"
+                    fallback={<div className="cms-image-placeholder">Image unavailable</div>} />}</div>
                 <label className="button secondary">Upload thumbnail<input type="file" accept="image/jpeg,image/png,image/webp"
                   onChange={uploadProjectImage} disabled={uploading} /></label>
                 {projectForm.thumbnail && <button className="button secondary" type="button"

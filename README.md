@@ -55,7 +55,8 @@ The Vite development URL is `http://localhost:5173`.
 - `PUT /api/admin/social-links`
 - `POST /api/match` with `{ "jd": "job description" }`
 - `POST /api/chat` with `{ "message": "question" }`
-- `POST /api/contact` with `{ "name", "email", "body" }`
+- `POST /api/contact` with `{ "name", "email", "body" }`; browser submissions
+  also include an `Idempotency-Key` header to make retries safe
 
 ## Deploy
 This repository includes `render.yaml` for Render.
@@ -92,6 +93,14 @@ Required Render environment variables:
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`:
   server-only credentials required for profile/project image and resume uploads.
   `CLOUDINARY_FOLDER` is optional and defaults to `portfolio`.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, and `SMTP_PASS`: SMTP
+  connection settings used only by the backend to send contact notifications.
+- `CONTACT_RECEIVER_EMAIL` and `CONTACT_SENDER_EMAIL`: notification destination
+  and the verified sender address. The visitor's email is used as `replyTo`.
+
+Contact submissions are saved in MongoDB before attempting email delivery. If
+SMTP delivery fails, the API reports the failure and keeps the message available
+for an idempotent retry; SMTP credentials must only be configured in Render.
 
 ### Cloudinary setup
 Create a Cloudinary account and API key, then add the cloud name, API key, and API
